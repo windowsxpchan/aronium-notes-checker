@@ -1,0 +1,239 @@
+using System;
+using System.Collections.Generic;
+using System.Data.SQLite;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Xml.Linq;
+using Aronium.Modularity;
+using SoldDeviceMarker;
+
+static class Tests
+{
+    const string AroniumDir = @"C:\Program Files\Aronium";
+    const string A = "356789012345679", B = "490154203237518", C = "352099001761481", D = "353456789012348", Missing = "111111111111119";
+    static int _failed;
+    static string _dir;
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        AppDomain.CurrentDomain.AssemblyResolve += delegate(object s, ResolveEventArgs e)
+        {
+            string f = Path.Combine(AroniumDir, new AssemblyName(e.Name).Name + ".dll");
+            return File.Exists(f) ? Assembly.LoadFrom(f) : null;
+        };
+        _dir = Path.Combine(args.Length > 0 ? args[0] : Path.GetTempPath(), "SoldDeviceTests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_dir);
+        try { Extraction(); Marking(); Sharing(); EndToEnd(); SettingsFile(); Loader(); }
+        finally { SqliteCleanup(); Directory.Delete(_dir, true); }
+        Console.WriteLine(_failed == 0 ? "All tests passed." : _failed + " FAILED");
+        return _failed == 0 ? 0 : 1;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void SqliteCleanup() { SQLiteConnection.ClearAllPools(); }
+
+    static void Check(string name, bool ok) { Console.WriteLine((ok ? "ok    " : "FAIL  ") + name); if (!ok) _failed++; }
+    static string Ids(string text) { return string.Join(",", Identifiers.Find(text).Where(i => i.Kind != IdKind.WeakSerial).Select(i => i.Value)); }
+
+    static void Extraction()
+    {
+        Check("plain IMEI", Ids("IMEI:" + A + " 12m warranty") == A);
+        Check("spaced IMEI", Ids("49 015420 323751 8") == B);
+        Check("IMEI after phone number", Ids("07700900123 " + B).Split(',').Contains(B));
+        Check("16 digits is not an IMEI", Ids("1" + A) == "");
+        Check("serial, lower case", Ids("s/n f2lxk1abcd12") == "F2LXK1ABCD12");
+        Check("10-character serial", Ids("Serial J4K7M2N9QX.") == "J4K7M2N9QX");
+        Check("scanned serial with S prefix", Ids("SJ4K7M2N9QX").Split(',').Contains("J4K7M2N9QX"));
+        Check("phone number and model ignored", Ids("Call 07700900123 iPhone13Pro 128GB black") == "");
+        Check("two devices", Ids(A + "\n" + B) == A + "," + B);
+    }
+
+    // Row 1 headers, then: A as text, B as a number, C on two rows, a serial and D.
+    static string MakeBook(string name)
+    {
+        string path = Path.Combine(_dir, name);
+        const string m = "xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"";
+        const string rt = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        var shared = new[] { "Model", "IMEI", "Serial No", "Price", "iPhone 13", A, "F2LXK1ABCD12", "49-ish", C, "SKU1234ABCD", "J4K7M2N9QX" };
+        var parts = new Dictionary<string, string>
+        {
+            { "[Content_Types].xml", "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/></Types>" },
+            { "_rels/.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"" + rt + "/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>" },
+            { "xl/workbook.xml", "<workbook " + m + " xmlns:r=\"" + rt + "\"><sheets><sheet name=\"Stock\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>" },
+            { "xl/_rels/workbook.xml.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"" + rt + "/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rId2\" Type=\"" + rt + "/styles\" Target=\"styles.xml\"/><Relationship Id=\"rId3\" Type=\"" + rt + "/sharedStrings\" Target=\"/xl/sharedStrings.xml\"/></Relationships>" },
+            { "xl/styles.xml", "<styleSheet " + m + "><numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"0.00\"/></numFmts><fonts count=\"1\"><font><sz val=\"11\"/></font></fonts><fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills><borders count=\"1\"><border/></borders><cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/><xf numFmtId=\"164\" fontId=\"0\" fillId=\"0\" borderId=\"0\" applyNumberFormat=\"1\"/></cellXfs></styleSheet>" },
+            { "xl/sharedStrings.xml", "<sst " + m + ">" + string.Concat(shared.Select(s => "<si><t>" + s + "</t></si>")) + "</sst>" },
+            { "xl/worksheets/sheet1.xml", "<worksheet " + m + "><sheetData>" +
+                "<row r=\"1\" spans=\"1:4\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"B1\" t=\"s\"><v>1</v></c><c r=\"C1\" t=\"s\"><v>2</v></c><c r=\"D1\" t=\"s\"><v>3</v></c></row>" +
+                "<row r=\"2\" spans=\"1:4\"><c r=\"A2\" t=\"s\"><v>4</v></c><c r=\"B2\" t=\"s\"><v>5</v></c><c r=\"D2\" s=\"1\"><v>299.5</v></c></row>" +
+                "<row r=\"3\"><c r=\"A3\" t=\"s\"><v>9</v></c><c r=\"B3\"><v>4.90154203237518E+14</v></c></row>" +
+                "<row r=\"4\"><c r=\"B4\" t=\"s\"><v>8</v></c></row><row r=\"5\"><c r=\"B5\" t=\"s\"><v>8</v></c></row>" +
+                "<row r=\"6\"><c r=\"C6\" t=\"s\"><v>6</v></c></row>" +
+                "<row r=\"7\"><c r=\"B7\" t=\"inlineStr\"><is><r><t>35 345678 </t></r><r><t>901234 8</t></r></is></c></row>" +
+                "</sheetData><mergeCells count=\"1\"><mergeCell ref=\"F1:G1\"/></mergeCells></worksheet>" },
+            { "xl/custom.bin", "left alone" }
+        };
+        using (var zip = new ZipArchive(File.Create(path), ZipArchiveMode.Create))
+            foreach (var p in parts)
+                using (var w = new StreamWriter(zip.CreateEntry(p.Key).Open(), new UTF8Encoding(false))) w.Write(p.Value);
+        return path;
+    }
+
+    static string Part(string path, string name)
+    {
+        using (var zip = ZipFile.OpenRead(path))
+        using (var r = new StreamReader(zip.GetEntry(name).Open())) return r.ReadToEnd();
+    }
+
+    // Highlighted rows as "2:ABCD" (row, then the filled columns).
+    static string Sold(string path, string color)
+    {
+        var styles = XDocument.Parse(Part(path, "xl/styles.xml")).Root;
+        Func<string, List<XElement>> list = n => styles.Elements().First(e => e.Name.LocalName == n).Elements().ToList();
+        var fills = list("fills"); var xfs = list("cellXfs");
+        var rows = new List<string>();
+        foreach (var row in XDocument.Parse(Part(path, "xl/worksheets/sheet1.xml")).Descendants().Where(e => e.Name.LocalName == "row"))
+        {
+            string cols = string.Concat(row.Elements()
+                .Where(c => fills[(int)xfs[(int?)c.Attribute("s") ?? 0].Attribute("fillId")].ToString().Contains("FF" + color))
+                .Select(c => ((string)c.Attribute("r")).Substring(0, 1)));
+            if (cols != "") rows.Add((string)row.Attribute("r") + ":" + cols);
+        }
+        return string.Join(" ", rows);
+    }
+
+    static MarkResult Mark(string path, string text)
+    {
+        return Workbook.Mark(path, "FF9999", Identifiers.Find(text), null).Values.Max();
+    }
+
+    static void Marking()
+    {
+        string p = MakeBook("mark.xlsx");
+        Check("text IMEI marked", Mark(p, A) == MarkResult.Marked && Sold(p, "FF9999") == "2:ABCD");
+        Check("already sold is a no-op", Mark(p, A) == MarkResult.AlreadySold && Sold(p, "FF9999") == "2:ABCD");
+        Check("numeric IMEI marked", Mark(p, B) == MarkResult.Marked && Sold(p, "FF9999") == "2:ABCD 3:ABCD");
+        Check("duplicate rows left alone", Mark(p, C) == MarkResult.Ambiguous && Sold(p, "FF9999") == "2:ABCD 3:ABCD");
+        Check("SKU outside the serial column ignored", Mark(p, "SKU1234ABCD") == MarkResult.NotFound);
+        Check("serial marked", Mark(p, "s/n f2lxk1abcd12") == MarkResult.Marked);
+        Check("rich inline text IMEI marked", Mark(p, D) == MarkResult.Marked && Sold(p, "FF9999") == "2:ABCD 3:ABCD 6:ABCD 7:ABCD");
+        Check("missing IMEI", Mark(p, Missing) == MarkResult.NotFound);
+        Check("other parts and values kept", Part(p, "xl/custom.bin") == "left alone" && Part(p, "xl/worksheets/sheet1.xml").Contains("299.5")
+            && Part(p, "xl/worksheets/sheet1.xml").Contains("mergeCell ref=\"F1:G1\""));
+        var xfs = XDocument.Parse(Part(p, "xl/styles.xml")).Descendants().Where(e => e.Name.LocalName == "xf").ToList();
+        Check("number format kept, styles reused", xfs.Count == 4 && xfs.Count(x => (string)x.Attribute("numFmtId") == "164") == 2);
+        Check("no temp files left", Directory.GetFiles(_dir, "*.tmp").Length == 0);
+    }
+
+    static void Sharing()
+    {
+        // Two tills saving to one spreadsheet at the same moment.
+        bool kept = true;
+        for (int i = 0; i < 15; i++)
+        {
+            string p = MakeBook("shared" + i + ".xlsx");
+            System.Threading.Tasks.Parallel.Invoke(() => Mark(p, A), () => Mark(p, B), () => Mark(p, D));
+            kept &= Sold(p, "FF9999") == "2:ABCD 3:ABCD 7:ABCD";
+        }
+        Check("simultaneous saves all kept", kept);
+
+        // A server that lets the file be written but not swapped.
+        string n = MakeBook("noswap.xlsx");
+        var me = System.Security.Principal.WindowsIdentity.GetCurrent().User;
+        var deny = new System.Security.AccessControl.FileSystemAccessRule(me, System.Security.AccessControl.FileSystemRights.Delete, System.Security.AccessControl.AccessControlType.Deny);
+        var dirDeny = new System.Security.AccessControl.FileSystemAccessRule(me, System.Security.AccessControl.FileSystemRights.DeleteSubdirectoriesAndFiles, System.Security.AccessControl.AccessControlType.Deny);
+        var acl = File.GetAccessControl(n); acl.AddAccessRule(deny); File.SetAccessControl(n, acl);
+        var dirAcl = Directory.GetAccessControl(_dir); dirAcl.AddAccessRule(dirDeny); Directory.SetAccessControl(_dir, dirAcl);
+        try
+        {
+            bool blocked = false;
+            try { File.Delete(n); } catch (UnauthorizedAccessException) { blocked = true; }
+            Check("falls back to writing in place", blocked && Mark(n, A) == MarkResult.Marked && Sold(n, "FF9999") == "2:ABCD");
+        }
+        finally
+        {
+            dirAcl.RemoveAccessRule(dirDeny); Directory.SetAccessControl(_dir, dirAcl);
+            acl.RemoveAccessRule(deny); File.SetAccessControl(n, acl);
+        }
+        Check("no lock or temp files left", Directory.GetFiles(_dir, "~*").Length == 0);
+    }
+
+    static void Sql(string db, string sql)
+    {
+        using (var con = new SQLiteConnection(Watcher.ConnectionString(db, false))) { con.Open(); using (var c = new SQLiteCommand(sql, con)) c.ExecuteNonQuery(); }
+        File.SetLastWriteTimeUtc(db, File.GetLastWriteTimeUtc(db).AddSeconds(1));
+    }
+
+    static void AddDoc(string db, int id, int type, string note)
+    {
+        Sql(db, "INSERT INTO Document (Id, Number, DocumentTypeId, DateCreated, Note) VALUES (" + id + ", 'R" + id + "', " + type + ", '2026-01-01 10:00:0" + id + "', " + (note == null ? "NULL" : "'" + note + "'") + ")");
+    }
+
+    static void EndToEnd()
+    {
+        string book = MakeBook("stock.xlsx"), db = Path.Combine(_dir, "pos.db"), data = Path.Combine(_dir, "data");
+        Sql(db, "CREATE TABLE DocumentType (Id INTEGER PRIMARY KEY, Code TEXT); INSERT INTO DocumentType VALUES (2,'200'),(4,'220');" +
+            "CREATE TABLE Document (Id INTEGER PRIMARY KEY, Number TEXT, DocumentTypeId INT, DateCreated DATETIME, Note TEXT, InternalNote TEXT)");
+        AddDoc(db, 1, 2, A);
+        var said = new List<string>();
+        Action<string, Severity> notify = (m, s) => said.Add(s + " " + m);
+        var w = new Watcher(db, book, "FF9999", data, notify);
+
+        w.Poll();
+        Check("sales before install ignored", Sold(book, "FF9999") == "" && said.Count == 0);
+        AddDoc(db, 2, 2, null); w.Poll();
+        Sql(db, "UPDATE Document SET Note='IMEI " + B + "' WHERE Id=2"); w.Poll();
+        Check("note added after the sale", Sold(book, "FF9999") == "3:ABCD" && said.Count == 1 && said[0].StartsWith("Success"));
+        AddDoc(db, 3, 4, D); w.Poll();
+        Check("refund ignored", Sold(book, "FF9999") == "3:ABCD" && said.Count == 1);
+
+        AddDoc(db, 4, 2, D);
+        using (new FileStream(book, FileMode.Open, FileAccess.Read, FileShare.Read)) { w.Poll(); w.Poll(); }
+        Check("open spreadsheet: one warning, file untouched", said.Count == 2 && said[1].Contains("Close") && Sold(book, "FF9999") == "3:ABCD");
+        w.Poll();
+        Check("retried once closed", Sold(book, "FF9999") == "3:ABCD 7:ABCD" && said.Count == 3);
+
+        AddDoc(db, 5, 2, Missing); w.Poll();
+        new Watcher(db, book, "FF9999", data, notify).Poll();
+        Check("missing IMEI warned once, even after restart", said.Count == 4 && said[3].Contains("not in the device spreadsheet"));
+        string second = MakeBook("second.xlsx");
+        w = new Watcher(db, null, "FF9999", data, notify); w.Poll();
+        AddDoc(db, 6, 2, A); w.Poll();
+        Check("nothing happens until a file is chosen", said.Count == 4);
+        w.Spreadsheet = book; w.Poll();
+        AddDoc(db, 7, 2, "f2lxk1abcd12"); w.Spreadsheet = second; w.Poll();
+        Check("changing file applies without a restart", Sold(book, "FF9999") == "2:ABCD 3:ABCD 7:ABCD" && Sold(second, "FF9999") == "6:ABCD");
+        Check("daily backup is the original", Sold(Directory.GetFiles(Path.Combine(data, "Backups"), "*stock.xlsx").Single(), "FF9999") == "");
+    }
+
+    static void SettingsFile()
+    {
+        string user = Path.Combine(_dir, "user.txt"), installed = Path.Combine(_dir, "installed.txt");
+        File.WriteAllLines(installed, new[] { "Spreadsheet=C:\\old.xlsx", "Color=FFFF00" });
+        var s = new Settings(user, installed);
+        Check("installer settings are the default", s.Get("Spreadsheet") == "C:\\old.xlsx" && s.Get("Database") == null);
+        s.Set("Spreadsheet", "C:\\a = b.xlsx"); s.Set("Spreadsheet", "C:\\c = d.xlsx");
+        s = new Settings(user, installed);
+        Check("chosen file is remembered", s.Get("Spreadsheet") == "C:\\c = d.xlsx" && s.Get("Color") == "FFFF00" && File.ReadAllLines(user).Length == 1);
+    }
+
+    // Aronium's own module loader has to find and accept the DLL.
+    static void Loader()
+    {
+        string modules = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Modules");
+        Directory.CreateDirectory(Path.Combine(modules, "SoldDeviceMarker"));
+        File.Copy(typeof(Watcher).Assembly.Location, Path.Combine(modules, "SoldDeviceMarker", "SoldDeviceMarker.dll"), true);
+        var catalog = new DirectoryModuleCatalog(modules);
+        catalog.Initialize();
+        Check("Aronium's loader finds the plugin", catalog.Items.Any(i => i.Name == "SoldDeviceMarker" && i.IsModule));
+        var manager = new ModuleManager(catalog);
+        var page = new Aronium.Modularity.Infrastructure.ItemsLocator(manager).GetItems<Aronium.Sdk.UI.Settings.ISettingsPage>().Single();
+        page.Initialize();
+        Check("Aronium finds the settings page", page.DisplayName == "Sold devices" && page is System.Windows.FrameworkElement);
+    }
+}

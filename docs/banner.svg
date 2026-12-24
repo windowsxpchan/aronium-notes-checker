@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" role="img" aria-label="Aronium Notes Checker: sold devices, highlighted automatically">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#141b2d"/><stop offset="1" stop-color="#25365a"/></linearGradient>
+    <filter id="s" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="8" stdDeviation="12" flood-opacity=".35"/></filter>
+  </defs>
+  <rect width="1280" height="360" rx="20" fill="url(#bg)"/>
+  <g font-family="Segoe UI, Helvetica, Arial, sans-serif">
+    <text x="64" y="158" font-size="52" font-weight="700" fill="#fff">Aronium Notes Checker</text>
+    <text x="66" y="206" font-size="24" fill="#c3cde0">Sell a phone, note its IMEI or serial,</text>
+    <text x="66" y="238" font-size="24" fill="#c3cde0">and its spreadsheet row is highlighted.</text>
+    <g filter="url(#s)">
+      <path d="M700 70h170v212l-17-12-17 12-17-12-17 12-17-12-17 12-17-12-17 12-17-12-17 12z" fill="#fff"/>
+      <text x="785" y="106" font-size="17" font-weight="700" text-anchor="middle" fill="#1d273d">RECEIPT</text>
+      <g fill="#d5dbe6"><rect x="720" y="124" width="84" height="8" rx="4"/><rect x="826" y="124" width="24" height="8" rx="4"/><rect x="720" y="144" width="64" height="8" rx="4"/><rect x="826" y="144" width="24" height="8" rx="4"/></g>
+      <text x="720" y="188" font-size="13" fill="#6b768c">Note</text>
+      <rect x="716" y="198" width="138" height="34" rx="5" fill="#ff9999"/>
+      <text x="785" y="220" font-size="13" font-weight="700" text-anchor="middle" fill="#1d273d">49015420323751…</text>
+    </g>
+    <path d="M888 214h32m-11-10 11 10-11 10" fill="none" stroke="#ff9999" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    <g filter="url(#s)">
+      <rect x="938" y="70" width="282" height="212" rx="10" fill="#fff"/>
+      <path d="M938 106V80a10 10 0 0 1 10-10h262a10 10 0 0 1 10 10v26z" fill="#1f7a4d"/>
+      <g font-size="14" font-weight="700" fill="#fff"><text x="954" y="93">Model</text><text x="1070" y="93">IMEI</text></g>
+      <rect x="938" y="194" width="282" height="44" fill="#ff9999"/>
+      <path d="M938 150h282M938 194h282M938 238h282M1056 106v176" stroke="#d5dbe6" stroke-width="1.5"/>
+      <g font-size="14" fill="#1d273d"><text x="954" y="133">iPhone 12</text><text x="1070" y="133">35209900176…</text><text x="954" y="177">iPhone 13</text><text x="1070" y="177">35678901234…</text><text x="954" y="221" font-weight="700">iPhone 14</text><text x="1070" y="221" font-weight="700">49015420323…</text><text x="954" y="265">iPad Air</text><text x="1070" y="265">F2LXK1ABCD…</text></g>
+    </g>
+  </g>
+</svg>
