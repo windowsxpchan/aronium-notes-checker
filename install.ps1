@@ -20,6 +20,7 @@ try {
 
   New-Item -ItemType Directory -Force $dest | Out-Null
   Copy-Item -LiteralPath $dll $dest -Force
+  Unblock-File -LiteralPath "$dest\SoldDeviceMarker.dll" # .NET refuses DLLs marked as downloaded
   "Color=$Color" | Out-File -LiteralPath "$dest\settings.txt" -Encoding utf8
 } catch {
   if (-not $Elevated) { throw }

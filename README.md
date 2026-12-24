@@ -18,11 +18,9 @@ IMEI or Apple serial number, that device's row is highlighted in your Excel stoc
 
 ## Install
 
-You need Windows and Aronium installed. Close Aronium, then run these in the project folder:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\build.ps1
-```
+You need Windows and Aronium installed. Download the zip from the
+[latest release](https://github.com/windowsxpchan/aronium-notes-checker/releases/latest) and extract it.
+Close Aronium, then run this in the extracted folder:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1
@@ -58,7 +56,8 @@ The log and the last 14 daily backups are in `%LOCALAPPDATA%\Aronium\SoldDeviceM
 
 ## Development
 
-`build.ps1` uses the C# compiler included with Windows, so there is nothing else to install.
+To build from source, run `build.ps1` before `install.ps1`. It uses the C# compiler included with
+Windows, so there is nothing else to install.
 
 ```powershell
 .\build.ps1 -Test
