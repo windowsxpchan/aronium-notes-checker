@@ -1,4 +1,4 @@
-# Builds bin\SoldDeviceMarker.exe with the compiler that ships with Windows.
+# Builds the app and its installer, bin\SoldDevicesSetup.exe, with the compiler that ships with Windows.
 # -Test also builds and runs the tests, using temporary files only. Add
 # -TestFolder \\server\share\folder to run them on a server as well.
 param([switch]$Test, [string]$TestFolder, [string]$AroniumFolder = "$env:ProgramFiles\Aronium")
@@ -15,13 +15,18 @@ $refs = @("/r:$AroniumFolder\System.Data.SQLite.dll", "/r:System.Xml.dll", "/r:S
 & "$fw\csc.exe" /nologo /target:winexe /optimize "/win32icon:$src\app.ico" "/out:$out\SoldDeviceMarker.exe" $refs `
   "/r:System.Drawing.dll" "/r:System.Windows.Forms.dll" (Get-ChildItem $src -Filter *.cs | ForEach-Object FullName)
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
-"Built $out\SoldDeviceMarker.exe"
+
+# The installer carries the app inside it.
+& "$fw\csc.exe" /nologo /target:winexe /optimize "/win32icon:$src\app.ico" "/out:$out\SoldDevicesSetup.exe" "/resource:$out\SoldDeviceMarker.exe,app" $refs `
+  "/r:System.Windows.Forms.dll" "/r:Microsoft.CSharp.dll" "$src\Version.cs" (Get-ChildItem (Join-Path $PSScriptRoot "setup") -Filter *.cs | ForEach-Object FullName)
+if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+"Built $out\SoldDevicesSetup.exe"
 
 if ($Test) {
   $t = Join-Path $out "tests"
   New-Item -ItemType Directory -Force $t | Out-Null
   Copy-Item "$out\SoldDeviceMarker.exe" $t -Force
-  & "$fw\csc.exe" /nologo /target:exe "/out:$t\Tests.exe" "/r:$t\SoldDeviceMarker.exe" $refs (Join-Path $PSScriptRoot "tests\Tests.cs")
+  & "$fw\csc.exe" /nologo /target:exe "/out:$t\Tests.exe" "/r:$t\SoldDeviceMarker.exe" $refs "/r:Microsoft.CSharp.dll" (Join-Path $PSScriptRoot "setup\Installer.cs") (Join-Path $PSScriptRoot "tests\Tests.cs")
   if ($LASTEXITCODE -ne 0) { throw "Test build failed" }
   & "$t\Tests.exe"
   if ($LASTEXITCODE -ne 0) { throw "Tests failed" }

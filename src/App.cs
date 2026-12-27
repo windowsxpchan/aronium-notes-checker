@@ -12,8 +12,6 @@ using System.Xml.Linq;
 using Forms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("Sold Devices")]
-[assembly: AssemblyProduct("Sold Devices for Aronium")]
-[assembly: AssemblyVersion("2.0.0.0")]
 
 namespace SoldDeviceMarker
 {

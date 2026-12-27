@@ -40,7 +40,7 @@ namespace SoldDeviceMarker
             foreach (UIElement e in new UIElement[]
             {
                 Heading("Device spreadsheet", 0),
-                Help("When a sale's note contains an IMEI or Apple serial number, that device's row is highlighted in this Excel file."),
+                Help("When a sale's note contains an IMEI or serial number, that device's row is highlighted in this Excel file."),
                 _file, _status, browse,
                 Heading("User colours", 32),
                 Help("Each row is highlighted in the colour of the user who made the sale. Changes apply to new sales only."),

@@ -27,7 +27,7 @@ static class Tests
         };
         _dir = Path.Combine(args.Length > 0 ? args[0] : Path.GetTempPath(), "SoldDeviceTests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_dir);
-        try { Extraction(); Marking(); Sharing(); EndToEnd(); Colors(); Window(); SettingsFile(); Database(); }
+        try { Extraction(); Marking(); Sharing(); EndToEnd(); Colors(); Window(); SettingsFile(); Database(); Setup(); }
         finally { SqliteCleanup(); Directory.Delete(_dir, true); }
         Console.WriteLine(_failed == 0 ? "All tests passed." : _failed + " FAILED");
         return _failed == 0 ? 0 : 1;
@@ -48,6 +48,8 @@ static class Tests
         Check("serial, lower case", Ids("s/n f2lxk1abcd12") == "F2LXK1ABCD12");
         Check("10-character serial", Ids("Serial J4K7M2N9QX.") == "J4K7M2N9QX");
         Check("scanned serial with S prefix", Ids("SJ4K7M2N9QX").Split(',').Contains("J4K7M2N9QX"));
+        Check("Samsung serials", Ids("Tab A9 wifi s/n r8yx00abcde") == "R8YX00ABCDE" && Ids("SN:R83X200AB9T.") == "R83X200AB9T" && Ids("R52G9188ABC\nRFAX2070ABC") == "R52G9188ABC,RFAX2070ABC");
+        Check("Samsung model names ignored", Ids("Samsung Galaxy Tab A9 SM-X110 64GB graphite SM-X110NZAAEUB") == "");
         Check("phone number and model ignored", Ids("Call 07700900123 iPhone13Pro 128GB black") == "");
         Check("price decimals are not an IMEI", Ids("989.999999999998 339.99999999999998") == "" && Ids("IMEI." + A) == A);
         Check("two devices", Ids(A + "\n" + B) == A + "," + B);
@@ -328,5 +330,39 @@ static class Tests
         Check("custom database on a server", App.FindDatabase(program, profile) == "\\\\offline-server\\shop\\pos.db");
         File.WriteAllText(properties, "<P><DatabasePath>" + profile + "</DatabasePath></P>");
         Check("custom database folder", App.FindDatabase(program, profile) == Path.Combine(profile, "pos.db"));
+    }
+
+    static void Setup()
+    {
+        string root = Path.Combine(_dir, "setup"), aronium = Path.Combine(root, "Aronium"), key = @"Software\SoldDeviceTests-" + Guid.NewGuid().ToString("N");
+        foreach (string f in new[] { "System.Data.SQLite.dll", "x64\\SQLite.Interop.dll", "Modules\\SoldDeviceMarker\\SoldDeviceMarker.dll" })
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(aronium, f)));
+            File.WriteAllText(Path.Combine(aronium, f), f);
+        }
+        string self = Path.Combine(root, "setup.exe"), extra = Path.Combine(root, "App", "mine.txt");
+        File.WriteAllText(self, "setup");
+        var i = new SoldDeviceSetup.Installer { Folder = Path.Combine(root, "App"), StartupLink = Path.Combine(root, "startup.lnk"), MenuLink = Path.Combine(root, "menu.lnk"), RegistryKey = key };
+        try
+        {
+            bool refused = false;
+            try { i.Install(root, true, new byte[] { 1 }, self); } catch (InvalidOperationException) { refused = true; }
+            Check("setup refuses a folder without Aronium", refused && !Directory.Exists(i.Folder));
+            i.Install(aronium, true, new byte[] { 1 }, self);
+            Check("setup installs the files", File.ReadAllBytes(i.App).Length == 1 && File.Exists(Path.Combine(i.Folder, "x64", "SQLite.Interop.dll")) && i.DefaultAronium() == aronium);
+            Check("setup creates the shortcuts", File.Exists(i.StartupLink) && File.Exists(i.MenuLink));
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key))
+                Check("setup is listed in installed apps", ((string)k.GetValue("UninstallString")).EndsWith("Uninstall.exe\" --uninstall"));
+            i.Install(aronium, false, new byte[] { 1, 2 }, Path.Combine(i.Folder, "Uninstall.exe"));
+            Check("update replaces the app and startup choice", File.ReadAllBytes(i.App).Length == 2 && !File.Exists(i.StartupLink));
+            SoldDeviceSetup.Installer.RemoveOldPlugin(aronium);
+            Check("setup removes the old plugin only", !Directory.Exists(SoldDeviceSetup.Installer.OldPlugin(aronium)) && Directory.Exists(Path.Combine(aronium, "Modules")));
+            File.WriteAllText(extra, "");
+            i.Uninstall(self);
+            Check("uninstall keeps files it did not create", Directory.GetFileSystemEntries(i.Folder).Single() == extra && !File.Exists(i.MenuLink) && Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key) == null);
+            File.Delete(extra); i.Install(aronium, true, new byte[] { 1 }, self); i.Uninstall(self);
+            Check("uninstall removes everything", !Directory.Exists(i.Folder) && !File.Exists(i.StartupLink));
+        }
+        finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(key, false); }
     }
 }

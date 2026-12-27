@@ -9,10 +9,10 @@
 </p>
 
 A small Windows app that runs beside [Aronium](https://www.aronium.com) POS, for phone shops. When a sale's note contains an
-IMEI or Apple serial number, that device's row is highlighted in your Excel stock list, in the
+IMEI or serial number, that device's row is highlighted in your Excel stock list, in the
 colour of the user who sold it.
 
-- **Any format:** finds `490154203237518`, `49 015420 323751 8` and scanned Apple serials.
+- **Any format:** finds `490154203237518`, `49 015420 323751 8` and Apple or Samsung serials such as `R8YX00ABCDE`, for Wi-Fi tablets and watches.
 - **Shows who sold it:** every Aronium user has their own colour.
 - **Local or server:** the spreadsheet and Aronium's database can each be on this PC or a `\\server\share`.
 - **Several tills:** tills can share one spreadsheet without losing each other's highlights.
@@ -20,22 +20,18 @@ colour of the user who sold it.
 
 ## Install
 
-You need Windows and Aronium installed. Download the zip from the
-[latest release](https://github.com/windowsxpchan/aronium-notes-checker/releases/latest), extract it
-and run this in the extracted folder:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-```
+You need Windows and Aronium installed. Download `SoldDevicesSetup.exe` from the
+[latest release](https://github.com/windowsxpchan/aronium-notes-checker/releases/latest), open it and
+press **Install**. It isn't code-signed, so Windows may warn you first: choose **More info > Run anyway**.
 
 In the **Sold Devices** window, choose the Excel file and press **Save**. After that the app starts
 with Windows and sits by the clock; click its icon to change the settings.
 
 <img src="docs/settings.png" width="560" alt="The Sold Devices settings window">
 
-Install it for each Windows user who runs Aronium. If Aronium isn't in `C:\Program Files\Aronium`, add
-`-AroniumFolder "<its folder>"`. To update, run the new version's `install.ps1`. To uninstall, run
-`install.ps1 -Uninstall`.
+Install it for each Windows user who runs Aronium. To update, run the new version's installer. To
+uninstall, use **Settings > Apps > Installed apps** in Windows; your settings, log and backups are kept.
+For an unattended install, run `SoldDevicesSetup.exe --silent`.
 
 **Coming from version 1?** That was an Aronium plugin, which Aronium 1.52.2 blocks as unapproved. The
 installer removes it (this asks for admin rights) and keeps any settings.
@@ -76,8 +72,8 @@ The log and the last 14 daily backups are in `%LOCALAPPDATA%\Aronium\SoldDeviceM
 
 ## Development
 
-To build from source, run `build.ps1` before `install.ps1`. It uses the C# compiler included with
-Windows, so there is nothing else to install.
+`build.ps1` makes the app and `bin\SoldDevicesSetup.exe`. It uses the C# compiler included with Windows,
+so there is nothing else to install.
 
 ```powershell
 .\build.ps1 -Test
@@ -93,5 +89,6 @@ Windows, so there is nothing else to install.
 | `src/Watcher.cs` | Reads new sale notes from Aronium's database (never writes to it) |
 | `src/Identifiers.cs` | Finds IMEIs and serial numbers in text |
 | `src/Workbook.cs` | Highlights rows inside the `.xlsx` |
+| `setup/` | The installer and uninstaller |
 
 Not affiliated with Aronium.

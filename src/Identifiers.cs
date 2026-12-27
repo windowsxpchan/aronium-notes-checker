@@ -1,4 +1,4 @@
-// Finds IMEIs and Apple serial numbers in free text. The same extraction runs on
+// Finds IMEIs and Apple or Samsung serial numbers in free text. The same extraction runs on
 // receipt notes and on spreadsheet cells, so formatting differences don't matter.
 // C# 5 syntax so it builds with the in-box csc.exe.
 using System;
@@ -28,7 +28,8 @@ namespace SoldDeviceMarker
         private static readonly Regex PlainImei = new Regex(@"(?<![0-9]|[0-9]\.)[0-9]{15}(?![0-9])");
         // e.g. "35 678901 234567 8". The lookahead lets candidates overlap.
         private static readonly Regex SpacedImei = new Regex(@"(?<![0-9])(?=([0-9](?:[ \-/.]?[0-9]){14})(?![0-9]))");
-        private static readonly Regex Token = new Regex(@"(?<![A-Z0-9])[A-Z0-9]{10,13}(?![A-Z0-9])");
+        // Not Samsung model codes such as SM-X110NZAAEUB, which are on the box next to the serial.
+        private static readonly Regex Token = new Regex(@"(?<![A-Z0-9]|SM-)[A-Z0-9]{10,13}(?![A-Z0-9])");
         private static readonly Regex ProductWord = new Regex(@"^S?(IPHONE|IPAD|IPOD|IMAC|MACBOOK|AIRPOD|GALAXY|SAMSUNG|WATCH)");
 
         public static List<Identifier> Find(string text)
