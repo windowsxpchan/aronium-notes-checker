@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/Excel-not_required-ff9999" alt="Excel not required">
 </p>
 
-An [Aronium](https://www.aronium.com) POS plugin for phone shops. When a sale's note contains an
+A small Windows app that runs beside [Aronium](https://www.aronium.com) POS, for phone shops. When a sale's note contains an
 IMEI or Apple serial number, that device's row is highlighted in your Excel stock list, in the
 colour of the user who sold it.
 
@@ -21,30 +21,36 @@ colour of the user who sold it.
 ## Install
 
 You need Windows and Aronium installed. Download the zip from the
-[latest release](https://github.com/windowsxpchan/aronium-notes-checker/releases/latest) and extract it.
-Close Aronium, then run this in the extracted folder:
+[latest release](https://github.com/windowsxpchan/aronium-notes-checker/releases/latest), extract it
+and run this in the extracted folder:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Start Aronium, open **Settings > Sold devices**, choose the Excel file and press **Save**.
+In the **Sold Devices** window, choose the Excel file and press **Save**. After that the app starts
+with Windows and sits by the clock; click its icon to change the settings.
 
-<img src="docs/settings.png" width="620" alt="The Sold devices settings page">
+<img src="docs/settings.png" width="560" alt="The Sold Devices settings window">
 
-You can change the file there at any time without restarting. Each Windows user chooses their own.
+Install it for each Windows user who runs Aronium. If Aronium isn't in `C:\Program Files\Aronium`, add
+`-AroniumFolder "<its folder>"`. To update, run the new version's `install.ps1`. To uninstall, run
+`install.ps1 -Uninstall`.
+
+**Coming from version 1?** That was an Aronium plugin, which Aronium 1.52.2 blocks as unapproved. The
+installer removes it (this asks for admin rights) and keeps any settings.
 
 ### User colours
 
-Every user gets a different colour automatically. Change them on the same page; picking a colour
+Every user gets a different colour automatically. Change them in the same window; picking a colour
 someone else has swaps the two. There are 16 colours, so they repeat if you have more users.
 
 - The seller is the Aronium user who made the sale, whoever adds the note.
 - A changed colour applies to new sales. Rows already highlighted keep their colour.
-- Colours are saved beside the spreadsheet, in `<spreadsheet name>.colours.txt`, so all tills
-  sharing it match. They go by user name, so a renamed user gets a new colour.
-
-To uninstall, close Aronium and delete `C:\Program Files\Aronium\Modules\SoldDeviceMarker`.
+- Colours are saved beside the spreadsheet, in a text file named after your store in Aronium
+  (`<store name> colours.txt`), so all tills of that store match. If Aronium has no store name,
+  it's `<spreadsheet name>.colours.txt`.
+- Colours go by user name, so a renamed user gets a new colour. Renaming the store keeps them.
 
 ## How it behaves
 
@@ -57,9 +63,12 @@ To uninstall, close Aronium and delete `C:\Program Files\Aronium\Modules\SoldDev
 | Server offline | Shows an error and keeps retrying |
 | Refund, or note edited later | Existing highlights stay |
 
+- The app has to be running. Sales made while it was closed are picked up when it next starts.
+- Aronium's database is only read, never changed.
 - Both the note and the internal note are read. Only sales made after you first choose a file count.
 - IMEIs match in any column. Serials match only in columns headed "IMEI", "Serial" or "S/N", or in
   every column if the sheet has no such heading.
+- Sheets with "sold" in their name are never highlighted. A device found only there counts as sold.
 - The Windows user needs permission to create, change and delete files in the spreadsheet's folder.
 - Conditional formatting in the spreadsheet can hide the highlight.
 
@@ -77,8 +86,9 @@ Windows, so there is nothing else to install.
 
 | File | Purpose |
 |---|---|
-| `src/SoldDeviceModule.cs` | Plugin entry point and on-screen messages |
-| `src/SettingsPage.cs`, `src/Settings.cs` | The settings page and saved choices |
+| `src/App.cs` | Starts the app, its icon by the clock and the log |
+| `src/SettingsWindow.cs`, `src/Settings.cs` | The settings window and saved choices |
+| `src/Toast.cs` | On-screen messages |
 | `src/SellerColors.cs` | Each user's colour |
 | `src/Watcher.cs` | Reads new sale notes from Aronium's database (never writes to it) |
 | `src/Identifiers.cs` | Finds IMEIs and serial numbers in text |

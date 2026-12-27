@@ -24,7 +24,8 @@ namespace SoldDeviceMarker
 
     public static class Identifiers
     {
-        private static readonly Regex PlainImei = new Regex(@"(?<![0-9])[0-9]{15}(?![0-9])");
+        // Not the decimals of a number: Excel can store 990 as 989.999999999999998.
+        private static readonly Regex PlainImei = new Regex(@"(?<![0-9]|[0-9]\.)[0-9]{15}(?![0-9])");
         // e.g. "35 678901 234567 8". The lookahead lets candidates overlap.
         private static readonly Regex SpacedImei = new Regex(@"(?<![0-9])(?=([0-9](?:[ \-/.]?[0-9]){14})(?![0-9]))");
         private static readonly Regex Token = new Regex(@"(?<![A-Z0-9])[A-Z0-9]{10,13}(?![A-Z0-9])");

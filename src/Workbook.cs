@@ -144,12 +144,45 @@ namespace SoldDeviceMarker
                 LoadSharedStrings(Targets(rels, "/sharedStrings").FirstOrDefault());
                 FindSoldFills();
 
-                foreach (string sheet in Targets(rels, "/worksheet"))
+                List<string> sheets = Targets(rels, "/worksheet").ToList();
+                HashSet<string> soldSheets = SoldSheets(rels);
+                foreach (string sheet in sheets.Where(s => !soldSheets.Contains(s)))
                     MarkSheet(sheet, ids, results);
+                foreach (string sheet in sheets.Where(soldSheets.Contains))
+                    FindSold(sheet, results);
 
                 if (_changed.Count > 0) updated = Save();
             }
             return results;
+        }
+
+        // Sheets named e.g. "SOLD" list past sales. A device sold, bought back and sold again
+        // is on one of those too, and that old row belongs to whoever sold it then.
+        private HashSet<string> SoldSheets(XDocument rels)
+        {
+            XDocument book = Load("xl/workbook.xml");
+            XElement list = book == null ? null : Child(book.Root, "sheets");
+            var sold = new HashSet<string>();
+            if (list == null) return sold;
+            foreach (XElement sheet in list.Elements())
+            {
+                if (!Regex.IsMatch((string)sheet.Attribute("name") ?? "", @"\bsold\b", RegexOptions.IgnoreCase)) continue;
+                string id = sheet.Attributes().Where(a => a.Name.LocalName == "id").Select(a => a.Value).FirstOrDefault();
+                sold.UnionWith(Targets(rels, "/worksheet", id));
+            }
+            return sold.Count < list.Elements().Count() ? sold : new HashSet<string>();
+        }
+
+        private void FindSold(string path, Dictionary<string, MarkResult> results)
+        {
+            XDocument doc = Load(path);
+            XElement data = doc == null ? null : Child(doc.Root, "sheetData");
+            if (data == null) return;
+            foreach (Row row in ReadRows(data))
+                foreach (Cell c in row.Cells)
+                    foreach (Identifier id in Identifiers.Find(c.Text))
+                        if (results.ContainsKey(id.Value) && results[id.Value] == MarkResult.NotFound)
+                            results[id.Value] = MarkResult.AlreadySold;
         }
 
         private void MarkSheet(string path, IDictionary<Identifier, string> ids, Dictionary<string, MarkResult> results)
@@ -372,10 +405,11 @@ namespace SoldDeviceMarker
 
         // --- package ------------------------------------------------------------
 
-        private static IEnumerable<string> Targets(XDocument rels, string typeSuffix)
+        private static IEnumerable<string> Targets(XDocument rels, string typeSuffix, string id = null)
         {
             return rels.Root.Elements()
                 .Where(r => ((string)r.Attribute("Type") ?? "").EndsWith(typeSuffix, StringComparison.Ordinal))
+                .Where(r => id == null || (string)r.Attribute("Id") == id)
                 .Select(r => (string)r.Attribute("Target"))
                 .Select(t => t.StartsWith("/") ? t.Substring(1) : "xl/" + t).ToList();
         }

@@ -20,36 +20,52 @@ namespace SoldDeviceMarker
             new[] { "Mint", "9DEBCB" }, new[] { "Rose", "FF85B0" }, new[] { "Olive", "C7C46E" }, new[] { "Grey", "C4C9D1" }
         };
 
-        public static string FileFor(string spreadsheet) { return spreadsheet + ".colours.txt"; }
-
-        /// <summary>Saved colours by user, plus a free colour for any user without one.</summary>
-        public static Dictionary<string, string> Load(string spreadsheet, IEnumerable<string> users)
+        /// <summary>
+        /// Where the colours are kept: first the file to use, named after the store, then
+        /// older names to read from if that doesn't exist yet (the store was renamed, or
+        /// had no name and the file was named after the spreadsheet).
+        /// </summary>
+        public static string[] FilesFor(string spreadsheet, string store, string previousStore)
         {
-            using (Workbook.LockOutOtherTills(spreadsheet)) return Assign(Read(spreadsheet), users);
+            return new[] { FileFor(spreadsheet, store), FileFor(spreadsheet, previousStore), FileFor(spreadsheet, null) }
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         }
 
-        /// <summary>As Load, and saves any colours it had to give out.</summary>
-        public static Dictionary<string, string> LoadAndSave(string spreadsheet, IEnumerable<string> users)
+        private static string FileFor(string spreadsheet, string store)
+        {
+            string name = string.Concat((store ?? "").Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '-' : c)).Trim();
+            if (name.Length > 80) name = name.Substring(0, 80).Trim();
+            return name.Length == 0 ? spreadsheet + ".colours.txt" : Path.Combine(Path.GetDirectoryName(spreadsheet), name + " colours.txt");
+        }
+
+        /// <summary>Saved colours by user, plus a free colour for any user without one.</summary>
+        public static Dictionary<string, string> Load(string spreadsheet, string[] files, IEnumerable<string> users)
+        {
+            using (Workbook.LockOutOtherTills(spreadsheet)) return Assign(Read(files), users);
+        }
+
+        /// <summary>As Load, and saves the file if it is new, renamed or has new users.</summary>
+        public static Dictionary<string, string> LoadAndSave(string spreadsheet, string[] files, string store, IEnumerable<string> users)
         {
             using (Workbook.LockOutOtherTills(spreadsheet))
             {
-                Dictionary<string, string> colors = Read(spreadsheet);
+                Dictionary<string, string> colors = Read(files);
                 int before = colors.Count;
                 Assign(colors, users);
-                if (colors.Count > before) Write(spreadsheet, colors);
+                if (colors.Count > before || !File.Exists(files[0])) Write(spreadsheet, files, store, colors);
                 return colors;
             }
         }
 
         /// <summary>Saves the changed users, and the others only if they have no saved colour yet.</summary>
-        public static void Save(string spreadsheet, Dictionary<string, string> shown, ICollection<string> changed)
+        public static void Save(string spreadsheet, string[] files, string store, Dictionary<string, string> shown, ICollection<string> changed)
         {
             using (Workbook.LockOutOtherTills(spreadsheet))
             {
-                Dictionary<string, string> colors = Read(spreadsheet);
+                Dictionary<string, string> colors = Read(files);
                 foreach (var c in shown)
                     if (changed.Contains(c.Key) || !colors.ContainsKey(c.Key)) colors[c.Key] = c.Value;
-                Write(spreadsheet, colors);
+                Write(spreadsheet, files, store, colors);
             }
         }
 
@@ -64,15 +80,15 @@ namespace SoldDeviceMarker
             return colors;
         }
 
-        private static Dictionary<string, string> Read(string spreadsheet)
+        private static Dictionary<string, string> Read(string[] files)
         {
             var colors = new Dictionary<string, string>();
-            string file = FileFor(spreadsheet);
-            if (!File.Exists(file)) return colors;
+            string file = files.FirstOrDefault(File.Exists);
+            if (file == null) return colors;
             foreach (string line in File.ReadAllLines(file))
             {
                 int eq = line.LastIndexOf('=');
-                if (eq <= 0) continue;
+                if (eq <= 0 || line.StartsWith("#")) continue;
                 string name = line.Substring(eq + 1).Trim();
                 string[] entry = Palette.FirstOrDefault(p => string.Equals(p[0], name, StringComparison.OrdinalIgnoreCase));
                 if (entry != null) colors[line.Substring(0, eq).Trim()] = entry[1];
@@ -80,10 +96,26 @@ namespace SoldDeviceMarker
             return colors;
         }
 
-        private static void Write(string spreadsheet, Dictionary<string, string> colors)
+        private static void Write(string spreadsheet, string[] files, string store, Dictionary<string, string> colors)
         {
-            File.WriteAllLines(FileFor(spreadsheet), colors.OrderBy(c => c.Key, StringComparer.CurrentCulture)
-                .Select(c => c.Key + "=" + Palette.First(p => p[1] == c.Value)[0]));
+            var heading = new[] { "# " + (string.IsNullOrEmpty(store) ? "Sold devices" : store) + " - who sold it, by row colour",
+                "# Change these in the Sold Devices app", "" };
+            File.WriteAllLines(files[0], heading.Concat(colors.OrderBy(c => c.Key, StringComparer.CurrentCulture)
+                .Select(c => c.Key + "=" + Palette.First(p => p[1] == c.Value)[0])));
+
+            // The file named after the spreadsheet has been replaced by the store's. Another
+            // store's file is never removed, since its tills may still be using it.
+            string old = FileFor(spreadsheet, null);
+            if (string.Equals(old, files[0], StringComparison.OrdinalIgnoreCase)) return;
+            try { File.Delete(old); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        public static string ReadStore(SQLiteConnection con)
+        {
+            using (var cmd = new SQLiteCommand("SELECT Name FROM Company ORDER BY Id LIMIT 1", con))
+                return Convert.ToString(cmd.ExecuteScalar()).Trim();
         }
 
         /// <summary>Display names by user Id, in the order the users were created.</summary>

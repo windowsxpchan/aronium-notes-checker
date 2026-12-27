@@ -21,7 +21,9 @@ namespace SoldDeviceMarker
         private readonly HashSet<string> _warned = new HashSet<string>();
         private readonly object _gate = new object();
         private List<KeyValuePair<long, string>> _users;
-        private long _startAfter = -1; // sales up to this Id predate the plugin
+        private string _store;
+        private volatile string _savedStore; // the store name the colours were last saved under
+        private long _startAfter = -1; // sales up to this Id predate the app
         private volatile string _spreadsheet;
         private string _checkedSpreadsheet;
         private DateTime _dbStamp, _sheetStamp;
@@ -47,6 +49,7 @@ namespace SoldDeviceMarker
                 if (p[0] == "start") long.TryParse(p[1], out _startAfter);
                 else if (p[0] == "done") _done.Add(p[1]);
                 else if (p[0] == "warned") _warned.Add(p[1]);
+                else if (p[0] == "store") _savedStore = p[1];
             }
         }
 
@@ -83,7 +86,9 @@ namespace SoldDeviceMarker
             if (pending.Count > 0)
             {
                 if (!File.Exists(spreadsheet)) throw new FileNotFoundException("Spreadsheet not found: " + spreadsheet);
-                Dictionary<string, string> colors = SellerColors.LoadAndSave(spreadsheet, _users.Select(u => u.Value));
+                Dictionary<string, string> colors = SellerColors.LoadAndSave(spreadsheet,
+                    SellerColors.FilesFor(spreadsheet, _store, _savedStore), _store, _users.Select(u => u.Value));
+                RememberStore(_store);
                 var ids = pending.GroupBy(p => p.Id.Value).Select(g => g.First())
                     .ToDictionary(p => p.Id, p => p.Seller == null ? _color : colors[p.Seller]);
                 var sold = SellerColors.Palette.Select(p => p[1]).Concat(new[] { _color });
@@ -101,6 +106,34 @@ namespace SoldDeviceMarker
             // SQLite's driver drops half of the leading backslashes of a \\server path.
             if (database.StartsWith(@"\\")) database = @"\\\\" + database.TrimStart('\\');
             return new SQLiteConnectionStringBuilder { DataSource = database, ReadOnly = readOnly, FailIfMissing = readOnly }.ConnectionString;
+        }
+
+        private void RememberStore(string store)
+        {
+            if (store == _savedStore) return;
+            _savedStore = store;
+            Remember("store", store);
+        }
+
+        private string ReadStore()
+        {
+            using (var con = new SQLiteConnection(ConnectionString(_database, true)))
+            {
+                con.Open();
+                return SellerColors.ReadStore(con);
+            }
+        }
+
+        /// <summary>Everyone's colours, disabled users included, so theirs aren't given to others.</summary>
+        public Dictionary<string, string> LoadColors(string spreadsheet)
+        {
+            return SellerColors.Load(spreadsheet, SellerColors.FilesFor(spreadsheet, ReadStore(), _savedStore), ReadUserNames(false));
+        }
+
+        public void SaveColors(string spreadsheet, Dictionary<string, string> shown, ICollection<string> changed)
+        {
+            string store = ReadStore();
+            SellerColors.Save(spreadsheet, SellerColors.FilesFor(spreadsheet, store, _savedStore), store, shown, changed);
         }
 
         public List<string> ReadUserNames(bool enabledOnly)
@@ -129,6 +162,7 @@ namespace SoldDeviceMarker
                 }
 
                 _users = SellerColors.ReadUsers(con, false);
+                _store = SellerColors.ReadStore(con);
                 const string sql =
                     "SELECT d.Id, d.Number, CAST(d.DateCreated AS TEXT), COALESCE(d.Note, ''), COALESCE(d.InternalNote, ''), d.UserId " +
                     "FROM Document d JOIN DocumentType t ON t.Id = d.DocumentTypeId " +

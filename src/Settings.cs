@@ -1,5 +1,4 @@
-// Name=value settings. The user's own file wins over the one the installer leaves next
-// to the DLL, because Program Files can't be written without admin rights.
+// Name=value settings. The user's own file wins over the optional one beside the app.
 using System;
 using System.Collections.Generic;
 using System.IO;

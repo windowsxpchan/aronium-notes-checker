@@ -8,7 +8,6 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Xml.Linq;
-using Aronium.Modularity;
 using SoldDeviceMarker;
 
 static class Tests
@@ -28,7 +27,7 @@ static class Tests
         };
         _dir = Path.Combine(args.Length > 0 ? args[0] : Path.GetTempPath(), "SoldDeviceTests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_dir);
-        try { Extraction(); Marking(); Sharing(); EndToEnd(); Colors(); Page(); SettingsFile(); Loader(); }
+        try { Extraction(); Marking(); Sharing(); EndToEnd(); Colors(); Window(); SettingsFile(); Database(); }
         finally { SqliteCleanup(); Directory.Delete(_dir, true); }
         Console.WriteLine(_failed == 0 ? "All tests passed." : _failed + " FAILED");
         return _failed == 0 ? 0 : 1;
@@ -50,6 +49,7 @@ static class Tests
         Check("10-character serial", Ids("Serial J4K7M2N9QX.") == "J4K7M2N9QX");
         Check("scanned serial with S prefix", Ids("SJ4K7M2N9QX").Split(',').Contains("J4K7M2N9QX"));
         Check("phone number and model ignored", Ids("Call 07700900123 iPhone13Pro 128GB black") == "");
+        Check("price decimals are not an IMEI", Ids("989.999999999998 339.99999999999998") == "" && Ids("IMEI." + A) == A);
         Check("two devices", Ids(A + "\n" + B) == A + "," + B);
     }
 
@@ -127,6 +127,25 @@ static class Tests
             && Part(p, "xl/worksheets/sheet1.xml").Contains("mergeCell ref=\"F1:G1\""));
         var xfs = XDocument.Parse(Part(p, "xl/styles.xml")).Descendants().Where(e => e.Name.LocalName == "xf").ToList();
         Check("number format kept, styles reused", xfs.Count == 4 && xfs.Count(x => (string)x.Attribute("numFmtId") == "164") == 2);
+
+        // A second sheet of past sales, holding A (back in stock) and Missing (not in stock).
+        string two = MakeBook("two.xlsx");
+        using (var zip = ZipFile.Open(two, ZipArchiveMode.Update))
+        {
+            Action<string, string, string> edit = (name, from, to) =>
+            {
+                string text; using (var r = new StreamReader(zip.GetEntry(name).Open())) text = r.ReadToEnd();
+                zip.GetEntry(name).Delete();
+                using (var o = new StreamWriter(zip.CreateEntry(name).Open())) o.Write(text.Replace(from, to));
+            };
+            edit("xl/workbook.xml", "</sheets>", "<sheet name=\"SOLD\" sheetId=\"2\" r:id=\"rId9\"/></sheets>");
+            edit("xl/_rels/workbook.xml.rels", "</Relationships>", "<Relationship Id=\"rId9\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet2.xml\"/></Relationships>");
+            using (var o = new StreamWriter(zip.CreateEntry("xl/worksheets/sheet2.xml").Open()))
+                o.Write("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\"><v>" + A + "</v></c></row><row r=\"2\"><c r=\"A2\"><v>" + Missing + "</v></c></row></sheetData></worksheet>");
+        }
+        string past = Part(two, "xl/worksheets/sheet2.xml");
+        Check("SOLD sheet left alone", Mark(two, A) == MarkResult.Marked && Sold(two, "FF9999") == "2:ABCD" && Part(two, "xl/worksheets/sheet2.xml") == past);
+        Check("only on the SOLD sheet counts as sold", Mark(two, Missing) == MarkResult.AlreadySold);
         Check("no temp files left", Directory.GetFiles(_dir, "*.tmp").Length == 0);
     }
 
@@ -179,7 +198,7 @@ static class Tests
         string book = MakeBook("stock.xlsx"), db = Path.Combine(_dir, "pos.db"), data = Path.Combine(_dir, "data");
         Sql(db, "CREATE TABLE DocumentType (Id INTEGER PRIMARY KEY, Code TEXT); INSERT INTO DocumentType VALUES (2,'200'),(4,'220');" +
             "CREATE TABLE Document (Id INTEGER PRIMARY KEY, Number TEXT, DocumentTypeId INT, DateCreated DATETIME, Note TEXT, InternalNote TEXT, UserId INT);" +
-            "CREATE TABLE User (Id INTEGER PRIMARY KEY, FirstName TEXT, LastName TEXT, Username TEXT, IsEnabled INT)");
+            "CREATE TABLE Company (Id INTEGER PRIMARY KEY, Name TEXT); CREATE TABLE User (Id INTEGER PRIMARY KEY, FirstName TEXT, LastName TEXT, Username TEXT, IsEnabled INT)");
         AddDoc(db, 1, 2, A);
         var said = new List<string>();
         Action<string, Severity> notify = (m, s) => said.Add(s + " " + m);
@@ -217,35 +236,53 @@ static class Tests
         string book = MakeBook("colours.xlsx"), db = Path.Combine(_dir, "colours.db"), data = Path.Combine(_dir, "colourdata");
         Sql(db, "CREATE TABLE DocumentType (Id INTEGER PRIMARY KEY, Code TEXT); INSERT INTO DocumentType VALUES (2,'200');" +
             "CREATE TABLE Document (Id INTEGER PRIMARY KEY, Number TEXT, DocumentTypeId INT, DateCreated DATETIME, Note TEXT, InternalNote TEXT, UserId INT);" +
-            "CREATE TABLE User (Id INTEGER PRIMARY KEY, FirstName TEXT, LastName TEXT, Username TEXT, IsEnabled INT);" +
+            "CREATE TABLE Company (Id INTEGER PRIMARY KEY, Name TEXT); CREATE TABLE User (Id INTEGER PRIMARY KEY, FirstName TEXT, LastName TEXT, Username TEXT, IsEnabled INT);" +
             "INSERT INTO User VALUES (1,'Ann','Lee',NULL,1),(2,NULL,NULL,'bob',1),(3,'Ann','Lee',NULL,1),(4,NULL,NULL,NULL,0)");
         var said = new List<string>();
         var w = new Watcher(db, book, "FF9999", data, (m, s) => said.Add(m));
         w.Poll();
         Check("user names", string.Join(",", w.ReadUserNames(true)) == "Ann Lee,bob,Ann Lee (3)" && w.ReadUserNames(false).Last() == "User 4");
-        Check("first colours differ and are not saved yet", SellerColors.Load(book, w.ReadUserNames(false)).Values.Distinct().Count() == 4 && !File.Exists(SellerColors.FileFor(book)));
+        Check("first colours differ and are not saved yet", w.LoadColors(book).Values.Distinct().Count() == 4 && !File.Exists(book + ".colours.txt"));
 
         AddDoc(db, 1, 2, A); Sql(db, "UPDATE Document SET UserId=1");
         AddDoc(db, 2, 2, B); Sql(db, "UPDATE Document SET UserId=2 WHERE Id=2"); w.Poll();
-        var c = SellerColors.Load(book, w.ReadUserNames(false));
+        var c = w.LoadColors(book);
         Check("each sale in its seller's colour", c["Ann Lee"] != c["bob"] && Sold(book, c["Ann Lee"]) == "2:ABCD" && Sold(book, c["bob"]) == "3:ABCD");
         Check("message names the seller", said.Any(m => m.Contains("bob")));
-        Check("colours saved for other tills", File.ReadAllLines(SellerColors.FileFor(book)).Contains("bob=Blue"));
+        Check("colours saved for other tills", File.ReadAllLines(book + ".colours.txt").Contains("bob=Blue"));
 
         string fresh = MakeBook("fresh.xlsx");
-        var shown = SellerColors.Load(fresh, w.ReadUserNames(false));
+        var shown = w.LoadColors(fresh);
         shown["bob"] = "C4C9D1";
-        SellerColors.Save(fresh, shown, new[] { "bob" });
-        var used = SellerColors.LoadAndSave(fresh, w.ReadUserNames(false));
+        w.SaveColors(fresh, shown, new[] { "bob" });
+        var used = SellerColors.LoadAndSave(fresh, SellerColors.FilesFor(fresh, "", ""), "", w.ReadUserNames(false));
         Check("colours used are the ones shown", shown.All(s => used[s.Key] == s.Value));
 
-        SellerColors.Save(book, new Dictionary<string, string> { { "bob", "9BE09B" } }, new[] { "bob" });
+        w.SaveColors(book, new Dictionary<string, string> { { "bob", "9BE09B" } }, new[] { "bob" });
         AddDoc(db, 3, 2, D); Sql(db, "UPDATE Document SET UserId=2 WHERE Id=3");
         AddDoc(db, 4, 2, B); Sql(db, "UPDATE Document SET UserId=1 WHERE Id=4"); w.Poll();
         Check("changed colour used for new sales only", Sold(book, "9BE09B") == "7:ABCD" && Sold(book, "99BBFF") == "3:ABCD");
         Check("row in a former colour still counts as sold", Sold(book, c["Ann Lee"]) == "2:ABCD");
 
-        var many = SellerColors.Load(book, Enumerable.Range(1, 40).Select(i => "u" + i));
+        string dir = Path.Combine(_dir, "named"); Directory.CreateDirectory(dir);
+        string named = Path.Combine(dir, "stock.xlsx"), oldFile = named + ".colours.txt";
+        File.Copy(MakeBook("named.xlsx"), named);
+        w.Spreadsheet = named;
+        w.SaveColors(named, new Dictionary<string, string> { { "bob", "C4C9D1" } }, new[] { "bob" });
+        Check("no store name: named after the spreadsheet", File.Exists(oldFile));
+        Sql(db, "INSERT INTO Company VALUES (1, 'Bob''s A/C: Phones')");
+        AddDoc(db, 5, 2, "f2lxk1abcd12"); Sql(db, "UPDATE Document SET UserId=2 WHERE Id=5"); w.Poll();
+        string storeFile = Path.Combine(dir, "Bob's A-C- Phones colours.txt");
+        Check("file named after the store, colours kept", File.Exists(storeFile) && !File.Exists(oldFile) && w.LoadColors(named)["bob"] == "C4C9D1");
+        Check("store name inside the file", File.ReadAllLines(storeFile)[0].StartsWith("# Bob's A/C: Phones"));
+        Check("row uses the kept colour", Sold(named, "C4C9D1").Contains("6:ABCD"));
+        Sql(db, "UPDATE Company SET Name='New Name'");
+        w = new Watcher(db, named, "FF9999", data, (m, s) => { });
+        Check("store renamed: colours kept", w.LoadColors(named)["bob"] == "C4C9D1");
+        w.SaveColors(named, w.LoadColors(named), new string[0]);
+        Check("store renamed: new file", File.Exists(Path.Combine(dir, "New Name colours.txt")));
+
+        var many = SellerColors.Load(book, new[] { book + ".colours.txt" }, Enumerable.Range(1, 40).Select(i => "u" + i));
         Check("more users than colours", many.Count >= 40 && many.Values.Distinct().Count() == SellerColors.Palette.Length);
     }
 
@@ -256,9 +293,9 @@ static class Tests
             foreach (T t in All<T>(child)) yield return t;
     }
 
-    static void Page()
+    static void Window()
     {
-        var page = new SettingsPage();
+        var page = new SettingsWindow();
         var colors = new Dictionary<string, string> { { "Ann", "FF9999" }, { "Bob", "99BBFF" } };
         page.ShowColors(new List<string> { "Ann", "Bob" }, colors);
         var pickers = All<System.Windows.Controls.ComboBox>(page).ToList();
@@ -279,18 +316,17 @@ static class Tests
         Check("chosen file is remembered", s.Get("Spreadsheet") == "C:\\c = d.xlsx" && s.Get("Color") == "FFFF00" && File.ReadAllLines(user).Length == 1);
     }
 
-    // Aronium's own module loader has to find and accept the DLL.
-    static void Loader()
+    static void Database()
     {
-        string modules = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Modules");
-        Directory.CreateDirectory(Path.Combine(modules, "SoldDeviceMarker"));
-        File.Copy(typeof(Watcher).Assembly.Location, Path.Combine(modules, "SoldDeviceMarker", "SoldDeviceMarker.dll"), true);
-        var catalog = new DirectoryModuleCatalog(modules);
-        catalog.Initialize();
-        Check("Aronium's loader finds the plugin", catalog.Items.Any(i => i.Name == "SoldDeviceMarker" && i.IsModule));
-        var manager = new ModuleManager(catalog);
-        var page = new Aronium.Modularity.Infrastructure.ItemsLocator(manager).GetItems<Aronium.Sdk.UI.Settings.ISettingsPage>().Single();
-        page.Initialize();
-        Check("Aronium finds the settings page", page.DisplayName == "Sold devices" && page is System.Windows.FrameworkElement);
+        string program = Path.Combine(_dir, "program"), profile = Path.Combine(_dir, "profile"), local = Path.Combine(profile, "Aronium.Storage.Local");
+        Directory.CreateDirectory(Path.Combine(program, "Data")); Directory.CreateDirectory(local);
+        Check("database in the user profile", App.FindDatabase(program, profile) == Path.Combine(profile, "Data", "pos.db"));
+        File.WriteAllText(Path.Combine(program, "Data", "pos.db"), "");
+        Check("database in the program folder first", App.FindDatabase(program, profile) == Path.Combine(program, "Data", "pos.db"));
+        string properties = Path.Combine(local, "Aronium.Local.properties");
+        File.WriteAllText(properties, "<P><DatabasePath>\\\\offline-server\\shop\\pos.db</DatabasePath></P>");
+        Check("custom database on a server", App.FindDatabase(program, profile) == "\\\\offline-server\\shop\\pos.db");
+        File.WriteAllText(properties, "<P><DatabasePath>" + profile + "</DatabasePath></P>");
+        Check("custom database folder", App.FindDatabase(program, profile) == Path.Combine(profile, "pos.db"));
     }
 }
