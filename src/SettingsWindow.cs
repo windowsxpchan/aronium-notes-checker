@@ -25,30 +25,32 @@ namespace SoldDeviceMarker
         public SettingsWindow()
         {
             _file = new TextBlock { TextWrapping = TextWrapping.Wrap, FontWeight = FontWeights.SemiBold };
-            _status = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.75, Margin = new Thickness(0, 4, 0, 16) };
-            _colorStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Opacity = 0.75 };
+            _status = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Theme.Muted, Margin = new Thickness(0, 4, 0, 16) };
+            _colorStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Theme.Muted };
             _users = new StackPanel();
-            var browse = new Button
-            {
-                Content = "Choose Excel file...",
-                Padding = new Thickness(16, 8, 16, 8),
-                HorizontalAlignment = HorizontalAlignment.Left
-            };
+            Button browse = Theme.Button("Choose Excel file...", false);
+            browse.HorizontalAlignment = HorizontalAlignment.Left;
             browse.Click += OnBrowse;
 
-            var panel = new StackPanel { Margin = new Thickness(24) };
-            foreach (UIElement e in new UIElement[]
-            {
-                Heading("Device spreadsheet", 0),
+            var panel = new StackPanel { Margin = new Thickness(24, 24, 24, 8) };
+            panel.Children.Add(Theme.Header(App.Name, "Highlights sold devices in your stock list"));
+            panel.Children.Add(Theme.Card(
+                Heading("Device spreadsheet"),
                 Help("When a sale's note contains an IMEI or serial number, that device's row is highlighted in this Excel file."),
-                _file, _status, browse,
-                Heading("User colours", 32),
+                _file, _status, browse));
+            panel.Children.Add(Theme.Card(
+                Heading("User colours"),
                 Help("Each row is highlighted in the colour of the user who made the sale. Changes apply to new sales only."),
-                _colorStatus, _users
-            }) panel.Children.Add(e);
-            _save = new Button { Content = "Save", IsDefault = true, IsEnabled = false, MinWidth = 100, Padding = new Thickness(16, 8, 16, 8) };
+                _colorStatus, _users));
+            _save = Theme.Button("Save", true);
+            _save.IsDefault = true;
+            _save.IsEnabled = false;
+            _save.MinWidth = 100;
             _save.Click += delegate { Save(); };
-            var close = new Button { Content = "Close", IsCancel = true, MinWidth = 100, Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(8, 0, 0, 0) };
+            Button close = Theme.Button("Close", false);
+            close.IsCancel = true;
+            close.MinWidth = 100;
+            close.Margin = new Thickness(8, 0, 0, 0);
             close.Click += delegate { Close(); };
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(24, 12, 24, 16) };
             buttons.Children.Add(_save);
@@ -60,20 +62,21 @@ namespace SoldDeviceMarker
             Content = layout;
             Title = App.Name;
             Width = 620;
-            Height = 600;
-            FontSize = 14;
-            Background = Brushes.White;
+            Height = 760;
+            MinWidth = 520;
+            MinHeight = 400;
+            Theme.Apply(this);
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
         }
 
-        private static TextBlock Heading(string text, double top)
+        private static TextBlock Heading(string text)
         {
-            return new TextBlock { Text = text, FontSize = 20, Margin = new Thickness(0, top, 0, 8) };
+            return new TextBlock { Text = text, FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
         }
 
         private static TextBlock Help(string text)
         {
-            return new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Opacity = 0.75, Margin = new Thickness(0, 0, 0, 16) };
+            return new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Muted, Margin = new Thickness(0, 0, 0, 16) };
         }
 
         public void Load() { Select(App.Spreadsheet, false); }
@@ -163,13 +166,13 @@ namespace SoldDeviceMarker
             _colorStatus.Text = "";
             foreach (string user in users)
             {
-                var picker = new ComboBox { Width = 170, VerticalContentAlignment = VerticalAlignment.Center };
+                var picker = new ComboBox { Width = 170 };
                 foreach (string[] entry in SellerColors.Palette)
                     picker.Items.Add(new ComboBoxItem { Content = entry[0], Tag = entry[1] });
                 var swatch = new Border
                 {
-                    Width = 36, Height = 24, Margin = new Thickness(0, 0, 12, 0),
-                    BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3)
+                    Width = 28, Height = 28, Margin = new Thickness(0, 0, 12, 0),
+                    BorderBrush = Theme.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(14)
                 };
                 string name = user;
                 picker.SelectionChanged += delegate

@@ -27,7 +27,7 @@ static class Tests
         };
         _dir = Path.Combine(args.Length > 0 ? args[0] : Path.GetTempPath(), "SoldDeviceTests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_dir);
-        try { Extraction(); Marking(); Sharing(); EndToEnd(); Colors(); Window(); SettingsFile(); Database(); Setup(); }
+        try { Extraction(); Marking(); Sharing(); EndToEnd(); Colors(); Window(); SettingsFile(); Database(); Setup(); Updates(); }
         finally { SqliteCleanup(); Directory.Delete(_dir, true); }
         Console.WriteLine(_failed == 0 ? "All tests passed." : _failed + " FAILED");
         return _failed == 0 ? 0 : 1;
@@ -342,14 +342,26 @@ static class Tests
         }
         string self = Path.Combine(root, "setup.exe"), extra = Path.Combine(root, "App", "mine.txt");
         File.WriteAllText(self, "setup");
-        var i = new SoldDeviceSetup.Installer { Folder = Path.Combine(root, "App"), StartupLink = Path.Combine(root, "startup.lnk"), MenuLink = Path.Combine(root, "menu.lnk"), RegistryKey = key };
+        var i = new SoldDeviceSetup.Installer { Folder = Path.Combine(root, "App"), StartupLink = Path.Combine(root, "startup.lnk"), MenuLink = Path.Combine(root, "menu.lnk"), RegistryKey = key,
+            OldFolder = Path.Combine(root, "Old"), OldStartupLink = Path.Combine(root, "oldstartup.lnk"), OldMenuLink = Path.Combine(root, "oldmenu.lnk"), OldRegistryKey = key + "-old" };
         try
         {
+            foreach (string f in new[] { "SoldDeviceMarker.exe", "Uninstall.exe", "System.Data.SQLite.dll", "x64\\SQLite.Interop.dll" })
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(i.OldFolder, f)));
+                File.WriteAllText(Path.Combine(i.OldFolder, f), "");
+            }
+            File.WriteAllText(Path.Combine(i.OldFolder, "settings.txt"), "AroniumFolder=" + aronium);
+            File.WriteAllText(i.OldStartupLink, "");
+            File.WriteAllText(i.OldMenuLink, "");
+            Microsoft.Win32.Registry.CurrentUser.CreateSubKey(i.OldRegistryKey).Close();
+            Check("setup finds the app under its old name", i.IsInstalled && i.StartsWithWindows && i.DefaultAronium() == aronium);
             bool refused = false;
             try { i.Install(root, true, new byte[] { 1 }, self); } catch (InvalidOperationException) { refused = true; }
             Check("setup refuses a folder without Aronium", refused && !Directory.Exists(i.Folder));
             i.Install(aronium, true, new byte[] { 1 }, self);
             Check("setup installs the files", File.ReadAllBytes(i.App).Length == 1 && File.Exists(Path.Combine(i.Folder, "x64", "SQLite.Interop.dll")) && i.DefaultAronium() == aronium);
+            Check("setup replaces the app under its old name", !Directory.Exists(i.OldFolder) && !File.Exists(i.OldStartupLink) && !File.Exists(i.OldMenuLink) && Microsoft.Win32.Registry.CurrentUser.OpenSubKey(i.OldRegistryKey) == null);
             Check("setup creates the shortcuts", File.Exists(i.StartupLink) && File.Exists(i.MenuLink));
             using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(key))
                 Check("setup is listed in installed apps", ((string)k.GetValue("UninstallString")).EndsWith("Uninstall.exe\" --uninstall"));
@@ -363,6 +375,38 @@ static class Tests
             File.Delete(extra); i.Install(aronium, true, new byte[] { 1 }, self); i.Uninstall(self);
             Check("uninstall removes everything", !Directory.Exists(i.Folder) && !File.Exists(i.StartupLink));
         }
-        finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(key, false); }
+        finally { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(key, false); Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(key + "-old", false); }
+    }
+
+    static void Updates()
+    {
+        string dir = Path.Combine(_dir, "updates"), data = Path.Combine(dir, "data"), json = Path.Combine(dir, "latest.json"), setup = Path.Combine(dir, "Setup.exe");
+        Directory.CreateDirectory(data);
+        File.Copy(typeof(Updater).Assembly.Location, setup);
+        string prefix = new Uri(dir).AbsoluteUri + "/", sha;
+        using (var h = System.Security.Cryptography.SHA256.Create()) sha = BitConverter.ToString(h.ComputeHash(File.ReadAllBytes(setup))).Replace("-", "").ToLowerInvariant();
+        Version real = typeof(Updater).Assembly.GetName().Version;
+        string settings = Path.Combine(data, "settings.txt");
+        Func<string, Updater> make = v => new Updater(data, new Settings(settings, "none")) { LatestUrl = new Uri(json).AbsoluteUri, DownloadPrefix = prefix, FileName = "Setup.exe", Current = new Version(v) };
+        Action<string, string, string> publish = (tag, url, digest) => File.WriteAllText(json,
+            "{\"tag_name\":\"" + tag + "\",\"assets\":[{\"name\":\"other.zip\"},{\"name\":\"Setup.exe\",\"browser_download_url\":\"" + url + "\"" + (digest == null ? "" : ",\"digest\":\"" + digest + "\"") + "}]}");
+        Func<string, string> fails = v => { try { make(v).Download(false); return null; } catch (InvalidDataException ex) { return ex.Message; } };
+        string tagged = "v" + real.ToString(3), good = "sha256:" + sha, file = Path.Combine(data, "Update", "Setup.exe");
+
+        publish(tagged, prefix + "Setup.exe", good);
+        Check("no update when already on the latest version", make(real.ToString()).Download(false) == null && make("99.0.0.0").Download(false) == null);
+        publish(tagged, prefix + "Setup.exe", "sha256:" + new string('0', 64));
+        Check("update with a wrong checksum refused", (fails("1.0.0.0") ?? "").Contains("checksum") && !File.Exists(file));
+        publish(tagged, prefix + "Setup.exe", null);
+        Check("update without a checksum refused", (fails("1.0.0.0") ?? "").Contains("no checksum"));
+        publish(tagged, "https://example.com/Setup.exe", good);
+        Check("update from elsewhere refused", (fails("1.0.0.0") ?? "").Contains("not from"));
+        publish("v98.0.0", prefix + "Setup.exe", good);
+        Check("mislabelled release refused", (fails(real.ToString()) ?? "").Contains("older version"));
+        publish(tagged, prefix + "Setup.exe", good);
+        Check("update downloaded", make("1.0.0.0").Download(false) == file && File.Exists(file));
+        Check("failed update not repeated the same day", make("1.0.0.0").Download(false) == null && make("1.0.0.0").Download(true) == file);
+        Check("update announced once", !make("1.0.0.0").JustUpdated() && make(real.ToString()).JustUpdated() && !make(real.ToString()).JustUpdated());
+        Check("a copy that is not installed does not update itself", !make("1.0.0.0").Enabled);
     }
 }

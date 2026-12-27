@@ -26,11 +26,14 @@ namespace SoldDeviceMarker
 
         public void Set(string name, string value)
         {
-            List<string> lines = File.Exists(_userFile) ? File.ReadAllLines(_userFile).ToList() : new List<string>();
-            lines.RemoveAll(l => string.Equals(l.Split('=')[0].Trim(), name, StringComparison.OrdinalIgnoreCase));
-            lines.Add(name + "=" + value);
-            File.WriteAllLines(_userFile, lines);
-            _values[name] = value;
+            lock (_values) // the updater also saves here
+            {
+                List<string> lines = File.Exists(_userFile) ? File.ReadAllLines(_userFile).ToList() : new List<string>();
+                lines.RemoveAll(l => string.Equals(l.Split('=')[0].Trim(), name, StringComparison.OrdinalIgnoreCase));
+                lines.Add(name + "=" + value);
+                File.WriteAllLines(_userFile, lines);
+                _values[name] = value;
+            }
         }
 
         private void Read(string file)

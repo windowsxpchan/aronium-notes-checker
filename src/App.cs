@@ -11,18 +11,20 @@ using System.Windows;
 using System.Xml.Linq;
 using Forms = System.Windows.Forms;
 
-[assembly: AssemblyTitle("Sold Devices")]
+[assembly: AssemblyTitle("Rowlight")]
 
 namespace SoldDeviceMarker
 {
     public static class App
     {
-        public const string Name = "Sold Devices";
+        public const string Name = "Rowlight";
         private const string DefaultColor = "FF9999"; // for a sale whose user no longer exists
         private static Watcher _watcher;
         private static Settings _settings;
         private static SettingsWindow _window;
         private static string _dataDir;
+        private static Updater _updater;
+        private static int _updating;
 
         // --background: started with Windows, so no window. --exit: close the running copy.
         // --data <folder>: keep settings and logs somewhere else, for testing.
@@ -61,6 +63,7 @@ namespace SoldDeviceMarker
             string program = _settings.Get("AroniumFolder")
                 ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Aronium");
             string database = _settings.Get("Database") ?? FindDatabase(program, aronium);
+            _updater = new Updater(_dataDir, _settings);
             _watcher = new Watcher(database, Spreadsheet, DefaultColor, _dataDir, Notify);
 
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -75,6 +78,7 @@ namespace SoldDeviceMarker
                 icon.Text = Name;
                 icon.ContextMenuStrip = new Forms.ContextMenuStrip();
                 icon.ContextMenuStrip.Items.Add("Settings", null, (s, e) => ShowSettings());
+                icon.ContextMenuStrip.Items.Add("Check for updates", null, (s, e) => ThreadPool.QueueUserWorkItem(delegate { Update(true); }));
                 icon.ContextMenuStrip.Items.Add("Open log and backups", null, (s, e) => System.Diagnostics.Process.Start("explorer.exe", "\"" + _dataDir + "\""));
                 icon.ContextMenuStrip.Items.Add("Exit", null, (s, e) => app.Shutdown());
                 icon.MouseClick += (s, e) => { if (e.Button == Forms.MouseButtons.Left) ShowSettings(); };
@@ -86,13 +90,43 @@ namespace SoldDeviceMarker
 
                 Log("Started. Database: " + database + " Spreadsheet: " + (Spreadsheet ?? "none chosen"));
                 var timer = new Timer(delegate { _watcher.Poll(); }, null, 1000, 5000);
+                if (_updater.JustUpdated()) Notify("Updated to version " + _updater.Current.ToString(3) + ".", Severity.Success);
+                var updates = new Timer(delegate { Update(false); }, null, TimeSpan.FromSeconds(30), TimeSpan.FromHours(3));
                 app.Run();
 
                 icon.Visible = false;
+                updates.Dispose();
                 using (var stopped = new ManualResetEvent(false)) // let a save in progress finish
                     if (timer.Dispose(stopped)) stopped.WaitOne(15000);
                 Log("Closed.");
             }
+        }
+
+        private static void Update(bool asked)
+        {
+            if (!asked && !_updater.Enabled) return;
+            if (Interlocked.Exchange(ref _updating, 1) == 1) return;
+            try
+            {
+                string installer = _updater.Download(asked);
+                if (installer == null)
+                {
+                    if (asked) Notify("You have the latest version, " + _updater.Current.ToString(3) + ".", Severity.Success);
+                    return;
+                }
+                // Not while someone is changing the settings, because this closes the window.
+                while (!asked && _window != null) Thread.Sleep(5000);
+                Log("Installing an update.");
+                Updater.Install(installer);
+            }
+            catch (Exception ex)
+            {
+                // Tills are often offline, so an automatic check only writes to the log.
+                string message = "Could not update: " + ex.Message;
+                if (asked) Notify(message, Severity.Warning);
+                else Log(message);
+            }
+            finally { Interlocked.Exchange(ref _updating, 0); }
         }
 
         private static void ShowSettings()

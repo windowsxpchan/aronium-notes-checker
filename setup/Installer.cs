@@ -13,8 +13,8 @@ namespace SoldDeviceSetup
 {
     public class Installer
     {
-        public const string Name = "Sold Devices";
-        private const string AppFile = "SoldDeviceMarker.exe", UninstallFile = "Uninstall.exe";
+        public const string Name = "Rowlight";
+        private const string AppFile = "Rowlight.exe", UninstallFile = "Uninstall.exe";
         // Aronium's own database library, copied so that Aronium can still be updated while the app runs.
         private static readonly string[] Library = { "System.Data.SQLite.dll", @"x64\SQLite.Interop.dll", @"x86\SQLite.Interop.dll" };
 
@@ -22,16 +22,24 @@ namespace SoldDeviceSetup
         public string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", Name);
         public string StartupLink = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), Name + ".lnk");
         public string MenuLink = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Name + ".lnk");
-        public string RegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\SoldDevices";
+        public string RegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Rowlight";
+        // Up to version 2.1 the app was called Sold Devices. Installing replaces it.
+        private const string OldAppFile = "SoldDeviceMarker.exe";
+        public string OldFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Sold Devices");
+        public string OldStartupLink = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "Sold Devices.lnk");
+        public string OldMenuLink = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Sold Devices.lnk");
+        public string OldRegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\SoldDevices";
 
         public string App { get { return Path.Combine(Folder, AppFile); } }
-        public bool IsInstalled { get { return File.Exists(App); } }
+        private string OldApp { get { return Path.Combine(OldFolder, OldAppFile); } }
+        public bool IsInstalled { get { return File.Exists(App) || File.Exists(OldApp); } }
+        public bool StartsWithWindows { get { return File.Exists(StartupLink) || File.Exists(OldStartupLink); } }
         public static string Version { get { return Assembly.GetExecutingAssembly().GetName().Version.ToString(3); } }
 
         /// <summary>The Aronium folder of the installed copy, or the usual one.</summary>
         public string DefaultAronium()
         {
-            string settings = Path.Combine(Folder, "settings.txt");
+            string settings = Path.Combine(File.Exists(App) ? Folder : OldFolder, "settings.txt");
             string line = File.Exists(settings) ? File.ReadAllLines(settings).FirstOrDefault(l => l.StartsWith("AroniumFolder=")) : null;
             string saved = line == null ? null : line.Substring("AroniumFolder=".Length).Trim();
             return saved != null && IsAronium(saved) ? saved
@@ -49,17 +57,21 @@ namespace SoldDeviceSetup
         public void Install(string aronium, bool startWithWindows, byte[] app, string self)
         {
             if (!IsAronium(aronium)) throw new InvalidOperationException("Aronium was not found in " + aronium + ".");
-            StopApp();
+            StopApp(OldApp);
+            StopApp(App);
             foreach (string file in Library)
             {
                 string from = Path.Combine(aronium, file), to = Path.Combine(Folder, file);
                 Directory.CreateDirectory(Path.GetDirectoryName(to));
                 if (File.Exists(from)) File.Copy(from, to, true);
             }
-            File.WriteAllBytes(App, app);
             string uninstall = Path.Combine(Folder, UninstallFile);
             if (!string.Equals(self, uninstall, StringComparison.OrdinalIgnoreCase)) File.WriteAllBytes(uninstall, File.ReadAllBytes(self));
             File.WriteAllText(Path.Combine(Folder, "settings.txt"), "AroniumFolder=" + aronium + Environment.NewLine, Encoding.UTF8);
+            // Last, and written in full first, so a failure leaves the old version working.
+            File.WriteAllBytes(App + ".new", app);
+            File.Delete(App);
+            File.Move(App + ".new", App);
 
             CreateLink(MenuLink, "");
             if (startWithWindows) CreateLink(StartupLink, "--background");
@@ -78,29 +90,43 @@ namespace SoldDeviceSetup
                 key.SetValue("NoModify", 1, RegistryValueKind.DWord);
                 key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
             }
+            RemoveFiles(OldFolder, OldAppFile, OldStartupLink, OldMenuLink, OldRegistryKey, self);
         }
 
         /// <summary>Settings, log and backups are kept. Only files this installer created are removed.</summary>
         public void Uninstall(string self)
         {
-            StopApp();
-            File.Delete(StartupLink);
-            File.Delete(MenuLink);
-            foreach (string file in Library.Concat(new[] { AppFile, "settings.txt" }))
-                if (File.Exists(Path.Combine(Folder, file))) File.Delete(Path.Combine(Folder, file));
-            foreach (string dir in new[] { "x64", "x86" }) RemoveIfEmpty(Path.Combine(Folder, dir));
-            Registry.CurrentUser.DeleteSubKeyTree(RegistryKey, false);
+            StopApp(App);
+            RemoveFiles(Folder, AppFile, StartupLink, MenuLink, RegistryKey, self);
+        }
 
-            string uninstall = Path.Combine(Folder, UninstallFile);
+        private static void RemoveFiles(string folder, string app, string startupLink, string menuLink, string registryKey, string self)
+        {
+            File.Delete(startupLink);
+            File.Delete(menuLink);
+            Registry.CurrentUser.DeleteSubKeyTree(registryKey, false);
+            if (!Directory.Exists(folder)) return;
+            foreach (string file in Library.Concat(new[] { app, "settings.txt" }))
+                if (File.Exists(Path.Combine(folder, file))) File.Delete(Path.Combine(folder, file));
+            foreach (string dir in new[] { "x64", "x86" }) RemoveIfEmpty(Path.Combine(folder, dir));
+
+            string uninstall = Path.Combine(folder, UninstallFile);
             if (!string.Equals(self, uninstall, StringComparison.OrdinalIgnoreCase))
             {
                 File.Delete(uninstall);
-                RemoveIfEmpty(Folder);
+                RemoveIfEmpty(folder);
                 return;
             }
             // A running program can't delete itself, so this happens a moment after it closes.
-            Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 4 127.0.0.1 >nul & del \"" + uninstall + "\" & rd \"" + Folder + "\"")
+            Process.Start(new ProcessStartInfo("cmd.exe", "/c ping -n 4 127.0.0.1 >nul & del \"" + uninstall + "\" & rd \"" + folder + "\"")
                 { CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = Path.GetTempPath() });
+        }
+
+        /// <summary>Adds a line to the app's own log.</summary>
+        public void Log(string message)
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Aronium", "SoldDeviceMarker");
+            if (Directory.Exists(dir)) File.AppendAllText(Path.Combine(dir, "log.txt"), DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + message + Environment.NewLine);
         }
 
         private static void RemoveIfEmpty(string dir)
@@ -109,25 +135,25 @@ namespace SoldDeviceSetup
         }
 
         // Asks a running copy to finish what it is doing and close.
-        private void StopApp()
+        private static void StopApp(string app)
         {
-            if (!IsRunning()) return;
-            Process.Start(App, "--exit").WaitForExit(10000);
+            if (!IsRunning(app)) return;
+            Process.Start(app, "--exit").WaitForExit(10000);
             for (int i = 0; i < 80; i++)
             {
-                if (!IsRunning()) return;
+                if (!IsRunning(app)) return;
                 Thread.Sleep(250);
             }
-            throw new InvalidOperationException(Name + " is still running. Right-click its icon by the clock, choose Exit, then try again.");
+            throw new InvalidOperationException(Path.GetFileName(Path.GetDirectoryName(app)) + " is still running. Right-click its icon by the clock, choose Exit, then try again.");
         }
 
-        private bool IsRunning()
+        private static bool IsRunning(string app)
         {
-            foreach (Process p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(AppFile)))
+            foreach (Process p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(app)))
                 using (p)
                 {
-                    try { if (string.Equals(p.MainModule.FileName, App, StringComparison.OrdinalIgnoreCase)) return true; }
-                    catch (System.ComponentModel.Win32Exception) { if (IsInstalled) return true; } // started as administrator
+                    try { if (string.Equals(p.MainModule.FileName, app, StringComparison.OrdinalIgnoreCase)) return true; }
+                    catch (System.ComponentModel.Win32Exception) { if (File.Exists(app)) return true; } // started as administrator
                     catch (InvalidOperationException) { } // it has just closed
                 }
             return false;

@@ -1,4 +1,5 @@
-// The installer's window. --silent installs or removes without asking anything.
+// The installer's window. --silent installs or removes without asking anything. --update is
+// used by the app to update itself: it installs silently and opens the app again.
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -8,9 +9,10 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using SoldDeviceMarker;
 using Forms = System.Windows.Forms;
 
-[assembly: AssemblyTitle("Sold Devices Setup")]
+[assembly: AssemblyTitle("Rowlight Setup")]
 
 namespace SoldDeviceSetup
 {
@@ -27,13 +29,13 @@ namespace SoldDeviceSetup
         [STAThread]
         private static int Main(string[] args)
         {
-            bool silent = args.Contains("--silent");
+            bool update = args.Contains("--update"), silent = update || args.Contains("--silent");
             try
             {
                 int plugin = Array.IndexOf(args, "--remove-plugin");
                 if (plugin >= 0) Installer.RemoveOldPlugin(args[plugin + 1]);
                 else if (args.Contains("--uninstall")) return Uninstall(silent);
-                else if (silent) { var i = new Installer(); i.Install(i.DefaultAronium(), true, PackedApp(), Self); }
+                else if (silent) Silent(update);
                 else new Application().Run(new SetupWindow());
                 return 0;
             }
@@ -42,6 +44,18 @@ namespace SoldDeviceSetup
                 if (!silent) MessageBox.Show(ex.Message, Installer.Name + " Setup", MessageBoxButton.OK, MessageBoxImage.Error);
                 return 1;
             }
+        }
+
+        private static void Silent(bool update)
+        {
+            var i = new Installer();
+            try { i.Install(i.DefaultAronium(), !i.IsInstalled || i.StartsWithWindows, PackedApp(), Self); }
+            catch (Exception ex)
+            {
+                if (update) i.Log("The update was not installed: " + ex.Message);
+                throw;
+            }
+            finally { if (update && File.Exists(i.App)) Process.Start(i.App, "--background"); }
         }
 
         private static int Uninstall(bool silent)
@@ -67,39 +81,37 @@ namespace SoldDeviceSetup
             SizeToContent = SizeToContent.Height;
             ResizeMode = ResizeMode.CanMinimize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            Background = Brushes.White;
-            FontSize = 14;
+            Theme.Apply(this);
 
-            _aronium = new TextBox { Text = _installer.DefaultAronium(), Padding = new Thickness(6), VerticalContentAlignment = VerticalAlignment.Center };
-            _browse = new Button { Content = "Browse...", Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(8, 0, 0, 0) };
+            _aronium = new TextBox { Text = _installer.DefaultAronium() };
+            _browse = Theme.Button("Browse...", false);
+            _browse.Margin = new Thickness(8, 0, 0, 0);
             _browse.Click += OnBrowse;
-            var folder = new DockPanel { Margin = new Thickness(0, 6, 0, 16) };
+            var folder = new DockPanel { Margin = new Thickness(0, 6, 0, 18) };
             DockPanel.SetDock(_browse, Dock.Right);
             folder.Children.Add(_browse);
             folder.Children.Add(_aronium);
 
             // An update keeps the choice made before.
-            _startup = new CheckBox { Content = "Start with Windows, minimised by the clock", IsChecked = !update || File.Exists(_installer.StartupLink) };
-            _status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 16, 0, 0), MinHeight = 38 };
-            _install = new Button { Content = update ? "Update" : "Install", IsDefault = true, MinWidth = 100, Padding = new Thickness(16, 8, 16, 8) };
+            _startup = new CheckBox { Content = "Start with Windows, minimised by the clock", IsChecked = !update || _installer.StartsWithWindows };
+            _status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8), MinHeight = 38 };
+            _install = Theme.Button(update ? "Update" : "Install", true);
+            _install.IsDefault = true;
+            _install.MinWidth = 100;
             _install.Click += OnInstall;
-            _close = new Button { Content = "Cancel", IsCancel = true, MinWidth = 100, Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(8, 0, 0, 0) };
+            _close = Theme.Button("Cancel", false);
+            _close.IsCancel = true;
+            _close.MinWidth = 100;
+            _close.Margin = new Thickness(8, 0, 0, 0);
             _close.Click += delegate { Close(); };
             Closing += (s, e) => e.Cancel = _busy;
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             buttons.Children.Add(_install);
             buttons.Children.Add(_close);
 
             var panel = new StackPanel { Margin = new Thickness(24) };
-            panel.Children.Add(new TextBlock { Text = (update ? "Update " : "Install ") + Installer.Name + " " + Installer.Version, FontSize = 22 });
-            panel.Children.Add(new TextBlock
-            {
-                Text = "Highlights a device's row in your Excel stock list when its IMEI or serial number is in an Aronium sale's note.",
-                TextWrapping = TextWrapping.Wrap, Opacity = 0.75, Margin = new Thickness(0, 6, 0, 20)
-            });
-            panel.Children.Add(new TextBlock { Text = "Aronium folder" });
-            panel.Children.Add(folder);
-            panel.Children.Add(_startup);
+            panel.Children.Add(Theme.Header((update ? "Update to " : "Install ") + Installer.Name + " " + Installer.Version, "Highlights sold devices in your stock list"));
+            panel.Children.Add(Theme.Card(new TextBlock { Text = "Aronium folder", FontWeight = FontWeights.SemiBold }, folder, _startup));
             panel.Children.Add(_status);
             panel.Children.Add(buttons);
             Content = panel;
@@ -125,7 +137,7 @@ namespace SoldDeviceSetup
                 // Through Explorer, so it runs as a normal program even if this installer doesn't.
                 Process.Start("explorer.exe", "\"" + _installer.App + "\"");
                 Say(pluginLeft ? "Installed. The old Aronium plugin couldn't be removed. It does nothing, so you can leave it."
-                    : "Installed. Choose your spreadsheet in the Sold Devices window.", false);
+                    : "Installed. Choose your spreadsheet in the Rowlight window.", false);
                 _install.Visibility = Visibility.Collapsed;
                 _aronium.IsEnabled = _browse.IsEnabled = _startup.IsEnabled = false;
                 _close.Content = "Finish";
@@ -155,7 +167,7 @@ namespace SoldDeviceSetup
         private void Say(string text, bool error)
         {
             _status.Text = text;
-            _status.Foreground = error ? Brushes.Firebrick : Brushes.Black;
+            _status.Foreground = error ? Theme.Red : Theme.Ink;
         }
     }
 }

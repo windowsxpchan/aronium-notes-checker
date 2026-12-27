@@ -99,7 +99,7 @@ namespace SoldDeviceMarker
         private static void Write(string spreadsheet, string[] files, string store, Dictionary<string, string> colors)
         {
             var heading = new[] { "# " + (string.IsNullOrEmpty(store) ? "Sold devices" : store) + " - who sold it, by row colour",
-                "# Change these in the Sold Devices app", "" };
+                "# Change these in Rowlight", "" };
             File.WriteAllLines(files[0], heading.Concat(colors.OrderBy(c => c.Key, StringComparer.CurrentCulture)
                 .Select(c => c.Key + "=" + Palette.First(p => p[1] == c.Value)[0])));
 

@@ -15,17 +15,24 @@ namespace SoldDeviceMarker
 
         public static void Show(string message, Severity severity)
         {
-            string color = severity == Severity.Success ? "#1F7A4D" : severity == Severity.Warning ? "#B45309" : "#B91C1C";
-            var text = new StackPanel { Margin = new Thickness(16, 12, 16, 12) };
-            text.Children.Add(new TextBlock { Text = App.Name, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White });
-            text.Children.Add(new TextBlock { Text = message, FontSize = 14, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.White, Margin = new Thickness(0, 4, 0, 0) });
+            Brush accent = severity == Severity.Success ? Theme.Yellow : severity == Severity.Warning ? Theme.Amber : Theme.Red;
+            string title = severity == Severity.Success ? App.Name : severity == Severity.Warning ? App.Name + " needs you" : App.Name + " has a problem";
+            var text = new StackPanel { Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, Foreground = accent });
+            text.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.White, Margin = new Thickness(0, 2, 0, 0) });
+            var content = new DockPanel { Margin = new Thickness(16, 14, 16, 14) };
+            content.Children.Add(Theme.Logo(36));
+            content.Children.Add(text);
             var window = new Window
             {
-                Content = text, Width = 380, SizeToContent = SizeToContent.Height,
-                Background = (Brush)new BrushConverter().ConvertFromString(color),
+                Title = App.Name, Width = 380, SizeToContent = SizeToContent.Height,
                 WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Cursor = System.Windows.Input.Cursors.Hand,
                 ShowInTaskbar = false, ShowActivated = false, Focusable = false, Topmost = true, ToolTip = "Click to close"
             };
+            Theme.Apply(window);
+            window.AllowsTransparency = true; // for the rounded corners
+            window.Background = Brushes.Transparent;
+            window.Content = new Border { Child = content, Background = Theme.Ink, CornerRadius = new CornerRadius(12) };
             var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(severity == Severity.Success ? 6 : 20) };
             timer.Tick += delegate { window.Close(); };
             window.MouseLeftButtonUp += delegate { window.Close(); };
