@@ -1,5 +1,6 @@
 // Aronium entry point: reads the settings, starts the watcher and shows its messages.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -14,7 +15,7 @@ namespace SoldDeviceMarker
     [Module(Name = "SoldDeviceMarker")]
     public class SoldDeviceModule : IModule
     {
-        private const string DefaultColor = "FF9999";
+        private const string DefaultColor = "FF9999"; // for a sale whose user no longer exists
         private static Timer _timer; // static so it is never collected
         private static Watcher _watcher;
         private static Settings _settings;
@@ -59,6 +60,25 @@ namespace SoldDeviceMarker
             catch (Exception ex)
             {
                 Notify("Could not save the device spreadsheet: " + ex.Message, Severity.Error);
+            }
+        }
+
+        public static List<string> ReadUserNames(bool enabledOnly)
+        {
+            if (_watcher == null) throw new InvalidOperationException("the plugin did not start, see log.txt");
+            return _watcher.ReadUserNames(enabledOnly);
+        }
+
+        public static void SaveColors(string spreadsheet, Dictionary<string, string> shown, ICollection<string> changed)
+        {
+            try
+            {
+                SellerColors.Save(spreadsheet, shown, changed);
+                Log("User colours changed: " + string.Join(", ", changed));
+            }
+            catch (Exception ex)
+            {
+                Notify("Could not save the user colours: " + ex.Message, Severity.Error);
             }
         }
 

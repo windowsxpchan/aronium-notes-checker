@@ -9,9 +9,11 @@
 </p>
 
 An [Aronium](https://www.aronium.com) POS plugin for phone shops. When a sale's note contains an
-IMEI or Apple serial number, that device's row is highlighted in your Excel stock list.
+IMEI or Apple serial number, that device's row is highlighted in your Excel stock list, in the
+colour of the user who sold it.
 
 - **Any format:** finds `490154203237518`, `49 015420 323751 8` and scanned Apple serials.
+- **Shows who sold it:** every Aronium user has their own colour.
 - **Local or server:** the spreadsheet and Aronium's database can each be on this PC or a `\\server\share`.
 - **Several tills:** tills can share one spreadsheet without losing each other's highlights.
 - **Careful with your file:** only the row colour changes, and a backup is kept for each day it's edited.
@@ -31,7 +33,16 @@ Start Aronium, open **Settings > Sold devices**, choose the Excel file and press
 <img src="docs/settings.png" width="620" alt="The Sold devices settings page">
 
 You can change the file there at any time without restarting. Each Windows user chooses their own.
-To change the highlight colour (default `FF9999`, light red), run `install.ps1 -Color FFFF00`.
+
+### User colours
+
+Every user gets a different colour automatically. Change them on the same page; picking a colour
+someone else has swaps the two. There are 16 colours, so they repeat if you have more users.
+
+- The seller is the Aronium user who made the sale, whoever adds the note.
+- A changed colour applies to new sales. Rows already highlighted keep their colour.
+- Colours are saved beside the spreadsheet, in `<spreadsheet name>.colours.txt`, so all tills
+  sharing it match. They go by user name, so a renamed user gets a new colour.
 
 To uninstall, close Aronium and delete `C:\Program Files\Aronium\Modules\SoldDeviceMarker`.
 
@@ -68,6 +79,7 @@ Windows, so there is nothing else to install.
 |---|---|
 | `src/SoldDeviceModule.cs` | Plugin entry point and on-screen messages |
 | `src/SettingsPage.cs`, `src/Settings.cs` | The settings page and saved choices |
+| `src/SellerColors.cs` | Each user's colour |
 | `src/Watcher.cs` | Reads new sale notes from Aronium's database (never writes to it) |
 | `src/Identifiers.cs` | Finds IMEIs and serial numbers in text |
 | `src/Workbook.cs` | Highlights rows inside the `.xlsx` |

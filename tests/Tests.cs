@@ -28,7 +28,7 @@ static class Tests
         };
         _dir = Path.Combine(args.Length > 0 ? args[0] : Path.GetTempPath(), "SoldDeviceTests-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_dir);
-        try { Extraction(); Marking(); Sharing(); EndToEnd(); SettingsFile(); Loader(); }
+        try { Extraction(); Marking(); Sharing(); EndToEnd(); Colors(); Page(); SettingsFile(); Loader(); }
         finally { SqliteCleanup(); Directory.Delete(_dir, true); }
         Console.WriteLine(_failed == 0 ? "All tests passed." : _failed + " FAILED");
         return _failed == 0 ? 0 : 1;
@@ -109,7 +109,7 @@ static class Tests
 
     static MarkResult Mark(string path, string text)
     {
-        return Workbook.Mark(path, "FF9999", Identifiers.Find(text), null).Values.Max();
+        return Workbook.Mark(path, Identifiers.Find(text).ToDictionary(i => i, i => "FF9999"), new string[0], null).Values.Max();
     }
 
     static void Marking()
@@ -178,7 +178,8 @@ static class Tests
     {
         string book = MakeBook("stock.xlsx"), db = Path.Combine(_dir, "pos.db"), data = Path.Combine(_dir, "data");
         Sql(db, "CREATE TABLE DocumentType (Id INTEGER PRIMARY KEY, Code TEXT); INSERT INTO DocumentType VALUES (2,'200'),(4,'220');" +
-            "CREATE TABLE Document (Id INTEGER PRIMARY KEY, Number TEXT, DocumentTypeId INT, DateCreated DATETIME, Note TEXT, InternalNote TEXT)");
+            "CREATE TABLE Document (Id INTEGER PRIMARY KEY, Number TEXT, DocumentTypeId INT, DateCreated DATETIME, Note TEXT, InternalNote TEXT, UserId INT);" +
+            "CREATE TABLE User (Id INTEGER PRIMARY KEY, FirstName TEXT, LastName TEXT, Username TEXT, IsEnabled INT)");
         AddDoc(db, 1, 2, A);
         var said = new List<string>();
         Action<string, Severity> notify = (m, s) => said.Add(s + " " + m);
@@ -209,6 +210,62 @@ static class Tests
         AddDoc(db, 7, 2, "f2lxk1abcd12"); w.Spreadsheet = second; w.Poll();
         Check("changing file applies without a restart", Sold(book, "FF9999") == "2:ABCD 3:ABCD 7:ABCD" && Sold(second, "FF9999") == "6:ABCD");
         Check("daily backup is the original", Sold(Directory.GetFiles(Path.Combine(data, "Backups"), "*stock.xlsx").Single(), "FF9999") == "");
+    }
+
+    static void Colors()
+    {
+        string book = MakeBook("colours.xlsx"), db = Path.Combine(_dir, "colours.db"), data = Path.Combine(_dir, "colourdata");
+        Sql(db, "CREATE TABLE DocumentType (Id INTEGER PRIMARY KEY, Code TEXT); INSERT INTO DocumentType VALUES (2,'200');" +
+            "CREATE TABLE Document (Id INTEGER PRIMARY KEY, Number TEXT, DocumentTypeId INT, DateCreated DATETIME, Note TEXT, InternalNote TEXT, UserId INT);" +
+            "CREATE TABLE User (Id INTEGER PRIMARY KEY, FirstName TEXT, LastName TEXT, Username TEXT, IsEnabled INT);" +
+            "INSERT INTO User VALUES (1,'Ann','Lee',NULL,1),(2,NULL,NULL,'bob',1),(3,'Ann','Lee',NULL,1),(4,NULL,NULL,NULL,0)");
+        var said = new List<string>();
+        var w = new Watcher(db, book, "FF9999", data, (m, s) => said.Add(m));
+        w.Poll();
+        Check("user names", string.Join(",", w.ReadUserNames(true)) == "Ann Lee,bob,Ann Lee (3)" && w.ReadUserNames(false).Last() == "User 4");
+        Check("first colours differ and are not saved yet", SellerColors.Load(book, w.ReadUserNames(false)).Values.Distinct().Count() == 4 && !File.Exists(SellerColors.FileFor(book)));
+
+        AddDoc(db, 1, 2, A); Sql(db, "UPDATE Document SET UserId=1");
+        AddDoc(db, 2, 2, B); Sql(db, "UPDATE Document SET UserId=2 WHERE Id=2"); w.Poll();
+        var c = SellerColors.Load(book, w.ReadUserNames(false));
+        Check("each sale in its seller's colour", c["Ann Lee"] != c["bob"] && Sold(book, c["Ann Lee"]) == "2:ABCD" && Sold(book, c["bob"]) == "3:ABCD");
+        Check("message names the seller", said.Any(m => m.Contains("bob")));
+        Check("colours saved for other tills", File.ReadAllLines(SellerColors.FileFor(book)).Contains("bob=Blue"));
+
+        string fresh = MakeBook("fresh.xlsx");
+        var shown = SellerColors.Load(fresh, w.ReadUserNames(false));
+        shown["bob"] = "C4C9D1";
+        SellerColors.Save(fresh, shown, new[] { "bob" });
+        var used = SellerColors.LoadAndSave(fresh, w.ReadUserNames(false));
+        Check("colours used are the ones shown", shown.All(s => used[s.Key] == s.Value));
+
+        SellerColors.Save(book, new Dictionary<string, string> { { "bob", "9BE09B" } }, new[] { "bob" });
+        AddDoc(db, 3, 2, D); Sql(db, "UPDATE Document SET UserId=2 WHERE Id=3");
+        AddDoc(db, 4, 2, B); Sql(db, "UPDATE Document SET UserId=1 WHERE Id=4"); w.Poll();
+        Check("changed colour used for new sales only", Sold(book, "9BE09B") == "7:ABCD" && Sold(book, "99BBFF") == "3:ABCD");
+        Check("row in a former colour still counts as sold", Sold(book, c["Ann Lee"]) == "2:ABCD");
+
+        var many = SellerColors.Load(book, Enumerable.Range(1, 40).Select(i => "u" + i));
+        Check("more users than colours", many.Count >= 40 && many.Values.Distinct().Count() == SellerColors.Palette.Length);
+    }
+
+    static IEnumerable<T> All<T>(System.Windows.DependencyObject o) where T : class
+    {
+        if (o is T) yield return o as T;
+        foreach (var child in System.Windows.LogicalTreeHelper.GetChildren(o).OfType<System.Windows.DependencyObject>())
+            foreach (T t in All<T>(child)) yield return t;
+    }
+
+    static void Page()
+    {
+        var page = new SettingsPage();
+        var colors = new Dictionary<string, string> { { "Ann", "FF9999" }, { "Bob", "99BBFF" } };
+        page.ShowColors(new List<string> { "Ann", "Bob" }, colors);
+        var pickers = All<System.Windows.Controls.ComboBox>(page).ToList();
+        pickers[0].SelectedIndex = 1; // Blue, which is Bob's
+        Check("taking a used colour swaps", pickers.Count == 2 && colors["Ann"] == "99BBFF" && colors["Bob"] == "FF9999" && pickers[1].SelectedIndex == 0);
+        pickers[0].SelectedIndex = 2;
+        Check("taking a free colour does not", colors["Ann"] == "9BE09B" && colors["Bob"] == "FF9999");
     }
 
     static void SettingsFile()

@@ -20,6 +20,7 @@ namespace SoldDeviceMarker
         private readonly HashSet<string> _done = new HashSet<string>();
         private readonly HashSet<string> _warned = new HashSet<string>();
         private readonly object _gate = new object();
+        private List<KeyValuePair<long, string>> _users;
         private long _startAfter = -1; // sales up to this Id predate the plugin
         private volatile string _spreadsheet;
         private string _checkedSpreadsheet;
@@ -27,7 +28,7 @@ namespace SoldDeviceMarker
         private bool _retry;
         private string _lastError;
 
-        private class Pending { public string Key; public string Sale; public string Receipt; public Identifier Id; }
+        private class Pending { public string Key; public string Sale; public string Receipt; public string Seller; public Identifier Id; }
 
         public Watcher(string database, string spreadsheet, string color, string dataDir, Action<string, Severity> notify)
         {
@@ -82,8 +83,11 @@ namespace SoldDeviceMarker
             if (pending.Count > 0)
             {
                 if (!File.Exists(spreadsheet)) throw new FileNotFoundException("Spreadsheet not found: " + spreadsheet);
-                var ids = pending.GroupBy(p => p.Id.Value).Select(g => g.First().Id).ToList();
-                Report(pending, Workbook.Mark(spreadsheet, _color, ids, Backup));
+                Dictionary<string, string> colors = SellerColors.LoadAndSave(spreadsheet, _users.Select(u => u.Value));
+                var ids = pending.GroupBy(p => p.Id.Value).Select(g => g.First())
+                    .ToDictionary(p => p.Id, p => p.Seller == null ? _color : colors[p.Seller]);
+                var sold = SellerColors.Palette.Select(p => p[1]).Concat(new[] { _color });
+                Report(pending, Workbook.Mark(spreadsheet, ids, sold, Backup));
                 sheet = File.GetLastWriteTimeUtc(spreadsheet);
             }
             _checkedSpreadsheet = spreadsheet;
@@ -97,6 +101,15 @@ namespace SoldDeviceMarker
             // SQLite's driver drops half of the leading backslashes of a \\server path.
             if (database.StartsWith(@"\\")) database = @"\\\\" + database.TrimStart('\\');
             return new SQLiteConnectionStringBuilder { DataSource = database, ReadOnly = readOnly, FailIfMissing = readOnly }.ConnectionString;
+        }
+
+        public List<string> ReadUserNames(bool enabledOnly)
+        {
+            using (var con = new SQLiteConnection(ConnectionString(_database, true)))
+            {
+                con.Open();
+                return SellerColors.ReadUsers(con, enabledOnly).Select(u => u.Value).ToList();
+            }
         }
 
         private List<Pending> ReadPending()
@@ -115,8 +128,9 @@ namespace SoldDeviceMarker
                     Remember("start", newest.ToString());
                 }
 
+                _users = SellerColors.ReadUsers(con, false);
                 const string sql =
-                    "SELECT d.Id, d.Number, CAST(d.DateCreated AS TEXT), COALESCE(d.Note, ''), COALESCE(d.InternalNote, '') " +
+                    "SELECT d.Id, d.Number, CAST(d.DateCreated AS TEXT), COALESCE(d.Note, ''), COALESCE(d.InternalNote, ''), d.UserId " +
                     "FROM Document d JOIN DocumentType t ON t.Id = d.DocumentTypeId " +
                     "WHERE t.Code = '200' AND d.Id > @start ORDER BY d.Id DESC LIMIT @max";
                 using (var cmd = new SQLiteCommand(sql, con))
@@ -127,11 +141,13 @@ namespace SoldDeviceMarker
                         while (r.Read())
                         {
                             string sale = r.GetInt64(0) + "|" + r.GetValue(2);
+                            long seller = r.IsDBNull(5) ? -1 : r.GetInt64(5);
                             foreach (Identifier id in Identifiers.Find(r.GetString(3) + "\n" + r.GetString(4)))
                             {
                                 string key = sale + "|" + id.Value;
                                 if (!_done.Contains(key))
-                                    pending.Add(new Pending { Key = key, Sale = sale, Receipt = Convert.ToString(r.GetValue(1)), Id = id });
+                                    pending.Add(new Pending { Key = key, Sale = sale, Receipt = Convert.ToString(r.GetValue(1)), Id = id,
+                                        Seller = _users.Where(u => u.Key == seller).Select(u => u.Value).FirstOrDefault() });
                             }
                         }
                 }
@@ -152,7 +168,7 @@ namespace SoldDeviceMarker
                     _done.Add(p.Key);
                     Remember("done", p.Key);
                     if (result == MarkResult.Marked)
-                        _notify("Marked as sold: " + p.Id.Value + " (receipt " + p.Receipt + ")", Severity.Success);
+                        _notify("Marked as sold: " + p.Id.Value + " (receipt " + p.Receipt + (p.Seller == null ? "" : ", " + p.Seller) + ")", Severity.Success);
                 }
 
                 bool hasImei = sale.Any(p => p.Id.Kind == IdKind.Imei);

@@ -22,31 +22,34 @@ namespace SoldDeviceMarker
         private const int MaxHighlightColumns = 64;
 
         private readonly Dictionary<string, XDocument> _changed = new Dictionary<string, XDocument>();
-        private readonly string _rgb;
         private ZipArchive _zip;
         private List<string> _shared;
         private XDocument _styles;
         private string _stylesPath;
-        private int _fillId;
-        private bool _fillIsNew;
+        private readonly HashSet<string> _soldColors;
+        private readonly HashSet<int> _soldFills = new HashSet<int>();
 
         private class Cell { public XElement El; public int Col; public string Text; }
         private class Row { public XElement El; public List<Cell> Cells = new List<Cell>(); }
 
-        private Workbook(string rgb) { _rgb = "FF" + rgb.TrimStart('#').ToUpperInvariant(); }
+        private Workbook(IEnumerable<string> soldColors) { _soldColors = new HashSet<string>(soldColors.Select(Rgb)); }
+
+        private static string Rgb(string color) { return "FF" + color.TrimStart('#').ToUpperInvariant(); }
 
         /// <summary>
         /// Highlights the row of each identifier. Throws IOException, leaving the file
         /// untouched, if the workbook is open elsewhere.
         /// </summary>
-        public static Dictionary<string, MarkResult> Mark(string path, string rgb, IEnumerable<Identifier> ids, Action<string> backup)
+        /// <param name="ids">Each identifier to mark, with the colour to use.</param>
+        /// <param name="soldColors">Rows already in one of these colours count as sold.</param>
+        public static Dictionary<string, MarkResult> Mark(string path, IDictionary<Identifier, string> ids, IEnumerable<string> soldColors, Action<string> backup)
         {
-            using (LockOutOtherTills(path)) return MarkLocked(path, rgb, ids, backup);
+            using (LockOutOtherTills(path)) return MarkLocked(path, ids, soldColors, backup);
         }
 
         // Held from reading to saving, so tills sharing a spreadsheet can't undo each
         // other's highlights. Windows removes the file even if Aronium crashes.
-        private static FileStream LockOutOtherTills(string path)
+        public static FileStream LockOutOtherTills(string path)
         {
             string file = Path.Combine(Path.GetDirectoryName(path), "~" + Path.GetFileName(path) + ".lock");
             for (int attempt = 1; ; attempt++)
@@ -70,7 +73,7 @@ namespace SoldDeviceMarker
             return ex is IOException && (code == 32 || code == 33);
         }
 
-        private static Dictionary<string, MarkResult> MarkLocked(string path, string rgb, IEnumerable<Identifier> ids, Action<string> backup)
+        private static Dictionary<string, MarkResult> MarkLocked(string path, IDictionary<Identifier, string> ids, IEnumerable<string> soldColors, Action<string> backup)
         {
             byte[] original;
             // Exclusive open: fails here if Excel has the workbook open.
@@ -82,7 +85,7 @@ namespace SoldDeviceMarker
             }
             DateTime stamp = File.GetLastWriteTimeUtc(path);
 
-            var book = new Workbook(rgb);
+            var book = new Workbook(soldColors.Concat(ids.Values));
             byte[] updated;
             var results = book.Apply(original, ids, out updated);
             if (updated == null) return results;
@@ -125,10 +128,10 @@ namespace SoldDeviceMarker
             }
         }
 
-        private Dictionary<string, MarkResult> Apply(byte[] original, IEnumerable<Identifier> ids, out byte[] updated)
+        private Dictionary<string, MarkResult> Apply(byte[] original, IDictionary<Identifier, string> ids, out byte[] updated)
         {
             var results = new Dictionary<string, MarkResult>();
-            foreach (var id in ids) results[id.Value] = MarkResult.NotFound;
+            foreach (var id in ids.Keys) results[id.Value] = MarkResult.NotFound;
             updated = null;
 
             using (_zip = new ZipArchive(new MemoryStream(original), ZipArchiveMode.Read))
@@ -139,7 +142,7 @@ namespace SoldDeviceMarker
                 _styles = _stylesPath == null ? null : Load(_stylesPath);
                 if (_styles == null) throw new InvalidDataException("The workbook has no style sheet.");
                 LoadSharedStrings(Targets(rels, "/sharedStrings").FirstOrDefault());
-                FindOrAddFill();
+                FindSoldFills();
 
                 foreach (string sheet in Targets(rels, "/worksheet"))
                     MarkSheet(sheet, ids, results);
@@ -149,7 +152,7 @@ namespace SoldDeviceMarker
             return results;
         }
 
-        private void MarkSheet(string path, IEnumerable<Identifier> ids, Dictionary<string, MarkResult> results)
+        private void MarkSheet(string path, IDictionary<Identifier, string> ids, Dictionary<string, MarkResult> results)
         {
             XDocument doc = Load(path);
             if (doc == null) return;
@@ -181,7 +184,7 @@ namespace SoldDeviceMarker
             last = Math.Min(last, first + MaxHighlightColumns - 1);
 
             bool dirty = false;
-            foreach (Identifier id in ids)
+            foreach (Identifier id in ids.Keys)
             {
                 List<Row> hits;
                 if (!inIdColumns.TryGetValue(id.Value, out hits))
@@ -198,7 +201,7 @@ namespace SoldDeviceMarker
                 else if (unsold.Count > 1) result = MarkResult.Ambiguous;
                 else
                 {
-                    Highlight(unsold[0], first, last, doc);
+                    Highlight(unsold[0], first, last, doc, FillFor(ids[id]));
                     dirty = true;
                     result = MarkResult.Marked;
                 }
@@ -221,13 +224,12 @@ namespace SoldDeviceMarker
 
         private bool IsSold(Row row)
         {
-            if (_fillIsNew) return false;
             var filled = row.Cells.Where(c => c.Text.Length > 0).ToList();
             List<XElement> xfs = Child(_styles.Root, "cellXfs").Elements().ToList();
-            return filled.Count > 0 && filled.All(c => Int(xfs[Int(c.El.Attribute("s"))].Attribute("fillId")) == _fillId);
+            return filled.Count > 0 && filled.All(c => _soldFills.Contains(Int(xfs[Int(c.El.Attribute("s"))].Attribute("fillId"))));
         }
 
-        private void Highlight(Row row, int first, int last, XDocument doc)
+        private void Highlight(Row row, int first, int last, XDocument doc, int fill)
         {
             XNamespace ns = row.El.Name.Namespace;
             string rowNumber = (string)row.El.Attribute("r");
@@ -247,12 +249,11 @@ namespace SoldDeviceMarker
                     cell = new Cell { El = el, Col = col, Text = "" };
                     row.Cells.Add(cell);
                 }
-                cell.El.SetAttributeValue("s", FilledStyle(Int(cell.El.Attribute("s"))));
+                cell.El.SetAttributeValue("s", FilledStyle(Int(cell.El.Attribute("s")), fill));
                 previous = cell.El;
             }
             row.Cells.Sort((a, b) => a.Col.CompareTo(b.Col));
             row.El.SetAttributeValue("spans", null); // optional hint, may no longer be right
-            _fillIsNew = false;
         }
 
         private static int ColumnStyle(XDocument doc, int col)
@@ -265,36 +266,48 @@ namespace SoldDeviceMarker
 
         // --- styles -------------------------------------------------------------
 
-        private void FindOrAddFill()
+        private void FindSoldFills()
         {
             XElement fills = Child(_styles.Root, "fills");
             if (fills == null || Child(_styles.Root, "cellXfs") == null)
                 throw new InvalidDataException("The workbook's style sheet is incomplete.");
-            XNamespace ns = fills.Name.Namespace;
-            List<XElement> all = fills.Elements().ToList();
-            _fillId = all.FindIndex(f =>
+            int index = 0;
+            foreach (XElement fill in fills.Elements())
             {
-                XElement p = Child(f, "patternFill");
-                XElement fg = p == null ? null : Child(p, "fgColor");
-                return fg != null && (string)p.Attribute("patternType") == "solid"
-                    && string.Equals((string)fg.Attribute("rgb"), _rgb, StringComparison.OrdinalIgnoreCase);
-            });
-            if (_fillId >= 0) return;
-
-            _fillIsNew = true;
-            _fillId = all.Count;
-            fills.Add(new XElement(ns + "fill", new XElement(ns + "patternFill", new XAttribute("patternType", "solid"),
-                new XElement(ns + "fgColor", new XAttribute("rgb", _rgb)), new XElement(ns + "bgColor", new XAttribute("indexed", "64")))));
-            fills.SetAttributeValue("count", all.Count + 1);
+                if (_soldColors.Contains(SolidColor(fill))) _soldFills.Add(index);
+                index++;
+            }
         }
 
+        private static string SolidColor(XElement fill)
+        {
+            XElement p = Child(fill, "patternFill");
+            XElement fg = p == null || (string)p.Attribute("patternType") != "solid" ? null : Child(p, "fgColor");
+            return fg == null ? "" : ((string)fg.Attribute("rgb") ?? "").ToUpperInvariant();
+        }
+
+        private int FillFor(string color)
+        {
+            string rgb = Rgb(color);
+            XElement fills = Child(_styles.Root, "fills");
+            XNamespace ns = fills.Name.Namespace;
+            List<XElement> all = fills.Elements().ToList();
+            int existing = all.FindIndex(f => SolidColor(f) == rgb);
+            if (existing >= 0) return existing;
+
+            fills.Add(new XElement(ns + "fill", new XElement(ns + "patternFill", new XAttribute("patternType", "solid"),
+                new XElement(ns + "fgColor", new XAttribute("rgb", rgb)), new XElement(ns + "bgColor", new XAttribute("indexed", "64")))));
+            fills.SetAttributeValue("count", all.Count + 1);
+            _soldFills.Add(all.Count);
+            return all.Count;
+        }
         // Same style as before (number format, borders, font) with only the fill changed.
-        private int FilledStyle(int style)
+        private int FilledStyle(int style, int fill)
         {
             XElement xfs = Child(_styles.Root, "cellXfs");
             List<XElement> all = xfs.Elements().ToList();
             var copy = new XElement(all[style]);
-            copy.SetAttributeValue("fillId", _fillId);
+            copy.SetAttributeValue("fillId", fill);
             copy.SetAttributeValue("applyFill", "1");
             int existing = all.FindIndex(x => XNode.DeepEquals(x, copy));
             if (existing >= 0) return existing;
