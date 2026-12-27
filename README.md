@@ -1,6 +1,7 @@
-<p align="center"><img src="docs/banner.svg" alt="Rowlight for Aronium: sold devices, highlighted automatically"></p>
+<p align="center"><img src="docs/rowlight-banner.svg" alt="Rowlight for Aronium: sold devices, highlighted automatically"></p>
 
 <p align="center">
+  <a href="https://github.com/windowsxpchan/rowlight/releases/latest"><img src="https://img.shields.io/github/v/release/windowsxpchan/rowlight?label=version&color=2f5bff" alt="Latest version"></a>
   <img src="https://img.shields.io/badge/Aronium_Lite-1.52.2-2f5bff" alt="Aronium Lite 1.52.2">
   <img src="https://img.shields.io/badge/platform-Windows-0f172a" alt="Windows">
   <img src="https://img.shields.io/badge/.NET_Framework-4.7.1%2B-2f5bff" alt=".NET Framework 4.7.1 or later">
@@ -8,9 +9,13 @@
   <img src="https://img.shields.io/badge/Excel-not_required-ffd43b" alt="Excel not required">
 </p>
 
+<p align="center"><b><a href="https://github.com/windowsxpchan/rowlight/releases/latest/download/RowlightSetup.exe">Download Rowlight for Windows</a></b></p>
+
 Rowlight is a small Windows app that runs beside [Aronium](https://www.aronium.com) POS, for phone shops. When a sale's note contains an
 IMEI or serial number, that device's row is highlighted in your Excel stock list, in the
 colour of the user who sold it.
+
+<p align="center"><img src="docs/rowlight-message.png" width="380" alt="Rowlight message: Marked as sold, with the IMEI and who sold it"></p>
 
 - **Any format:** finds `490154203237518`, `49 015420 323751 8` and Apple or Samsung serials such as `R8YX00ABCDE`, for Wi-Fi tablets and watches.
 - **Shows who sold it:** every Aronium user has their own colour.
@@ -28,7 +33,7 @@ press **Install**. It isn't code-signed, so Windows may warn you first: choose *
 In the **Rowlight** window, choose the Excel file and press **Save**. After that the app starts
 with Windows and sits by the clock; click its icon to change the settings.
 
-<img src="docs/settings.png" width="560" alt="The Rowlight settings window">
+<img src="docs/rowlight-settings.png" width="560" alt="The Rowlight settings window">
 
 Install it for each Windows user who runs Aronium. To uninstall,
 use **Settings > Apps > Installed apps** in Windows; your settings, log and backups are kept.
